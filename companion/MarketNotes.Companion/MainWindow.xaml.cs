@@ -134,6 +134,7 @@ public partial class MainWindow : Window
         };
         if (NgmHijackPreference.IsEnabled()) StartNgmRegisterTimer();
         RefreshNgmHijack();
+        RefreshPlay();
         _updateTimer = new DispatcherTimer { Interval = TimeSpan.FromMinutes(10) };
         _updateTimer.Tick += (_, _) => _ = CheckForUpdateAsync();
         _updateTimer.Start();
@@ -254,22 +255,24 @@ public partial class MainWindow : Window
     private void RefreshNgmHijack(string? note = null)
     {
         var installed = NgmProtocol.IsInstalled();
-        NgmHijackButton.Content = installed ? "Uninstall ngm:// hijack" : "Install ngm:// hijack";
-        NgmHijackStatus.Text = note ?? (installed
-            ? "ngm:// hijack is on. Play opens this companion, then Nexon Game Manager."
-            : "ngm:// hijack is off. Play opens Nexon Game Manager directly.");
+        NgmHijackButton.Content = installed ? "Hijack on" : "Hijack";
+        NgmHijackButton.ToolTip = note ?? (installed
+            ? "On. The browser Play button opens this companion, then Nexon Game Manager."
+            : "Off. The browser Play button opens Nexon Game Manager directly.");
     }
 
     /// <summary>
     /// Play started this process. The launch string was already handed to NGM
-    /// or dropped. It is not kept here.
+    /// or dropped. A dev build has written the redacted fields, not the ticket.
     /// </summary>
     public void OnNgmLaunch(bool handedToNgm)
     {
         _ngmNote = handedToNgm
             ? "Play opened the companion and handed that launch to NGM."
             : "Play opened the companion. NGM was not started.";
+        NoteRecord();
         ShareStatus.Text = _ngmNote;
+        RefreshPlay();
         BringForward();
         ArmNgmShare();
     }
@@ -277,9 +280,41 @@ public partial class MainWindow : Window
     public void OnNgmActivate()
     {
         _ngmNote = "Play asked the companion to watch the game.";
+        NoteRecord();
         ShareStatus.Text = _ngmNote;
+        RefreshPlay();
         BringForward();
         if (!_sharing) ArmNgmShare();
+    }
+
+    private void RefreshPlay()
+    {
+        var saved = NgmSavedLaunch.TryRead(out _);
+        PlayButton.IsEnabled = saved;
+        PlayButton.ToolTip = saved
+            ? "Resends the last Old School Maple launch from the browser."
+            : "Play waits for one Old School Maple launch from the browser.";
+    }
+
+    private void PlaySaved_Click(object sender, RoutedEventArgs e)
+    {
+        if (!NgmSavedLaunch.TryRead(out var argument) || !NgmProtocol.TryForward(argument))
+        {
+            PlayButton.ToolTip = "The saved launch could not be sent to NGM.";
+            PlayButton.IsEnabled = NgmSavedLaunch.TryRead(out _);
+            ShareStatus.Text = "The saved launch could not be sent to NGM.";
+            return;
+        }
+
+        PlayButton.ToolTip = "Sent the saved launch to Nexon Game Manager.";
+        ShareStatus.Text = "Sent the saved launch to Nexon Game Manager.";
+        ArmNgmShare();
+    }
+
+    private void NoteRecord()
+    {
+        var recorded = NgmLaunchRecord.RecentStatus(TimeSpan.FromSeconds(30));
+        if (recorded != null) _ngmNote += " " + recorded;
     }
 
     private void BringForward()
@@ -341,7 +376,7 @@ public partial class MainWindow : Window
         _mode = mode;
         if (FmPanel != null) FmPanel.Visibility = mode == ScannerMode.Fm ? Visibility.Visible : Visibility.Collapsed;
         if (TrainingPanel != null) TrainingPanel.Visibility = mode == ScannerMode.Training ? Visibility.Visible : Visibility.Collapsed;
-        if (ModeStatus != null) ModeStatus.Text = ModeSentence(mode);
+        if (StartShareButton != null) StartShareButton.ToolTip = ModeSentence(mode);
         if (!changed) return;
         if (mode != ScannerMode.Training)
         {
@@ -368,7 +403,7 @@ public partial class MainWindow : Window
         var scanner = mode == ScannerMode.Fm ? "FM scanner" : "Training scanner";
         var where = CurrentMapName();
         var map = string.IsNullOrWhiteSpace(where) ? "No map yet" : where;
-        return $"{map}. {scanner} is on. The map is checked on every frame. A Free Market map runs the FM scanner. Any other map runs the Training scanner.";
+        return $"{map}. {scanner} is on. A Free Market map runs the FM scanner. Any other map runs the Training scanner.";
     }
 
     private string MapBecause()
@@ -890,10 +925,7 @@ public partial class MainWindow : Window
         var pool = LootPoolSnapshot.FromSession(session);
         _trainingReport = TrainingReport.Format(session, pool);
         if (TrainingOverlayText != null) TrainingOverlayText.Text = _trainingReport;
-        if (TrainingOverlay != null)
-        {
-            TrainingOverlay.Visibility = _trainingReport.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
-        }
+        if (TrainingOverlay != null) TrainingOverlay.Visibility = Visibility.Collapsed;
         FillDropGrid(session);
     }
 
@@ -1528,7 +1560,7 @@ public partial class MainWindow : Window
         if (ShopOverlay == null || TrainingOverlay == null || SampleBadge == null) return;
         var fm = _mode == ScannerMode.Fm;
         ShopOverlay.Visibility = fm && _rows.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
-        TrainingOverlay.Visibility = !fm && _trainingReport.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
+        TrainingOverlay.Visibility = Visibility.Collapsed;
         var showSample = (fm && _sample && _rows.Count > 0) || (!fm && _trainingSample && _trainingReport.Length > 0);
         SampleBadge.Visibility = showSample ? Visibility.Visible : Visibility.Collapsed;
         if (!fm)

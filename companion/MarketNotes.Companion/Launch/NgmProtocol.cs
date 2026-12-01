@@ -76,7 +76,7 @@ public static class NgmProtocol
 
     /// <summary>
     /// Starts NGM with the original argument. Returns false when NGM is missing
-    /// or the argument is not an ngm launch. The argument is never copied elsewhere.
+    /// or the argument is not an ngm launch.
     /// </summary>
     public static bool TryForward(string argument)
     {

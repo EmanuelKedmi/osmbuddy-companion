@@ -4,7 +4,7 @@ namespace MarketNotes.Companion;
 
 /// <summary>
 /// One companion window. A later Play click signals that window.
-/// The ngm argument stays in the process that received it.
+/// An Old School Maple handoff is saved for the Play button before that process exits.
 /// </summary>
 public static class SingleInstance
 {

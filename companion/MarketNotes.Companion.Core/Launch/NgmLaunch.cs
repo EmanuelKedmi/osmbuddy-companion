@@ -3,7 +3,8 @@ namespace MarketNotes.Companion.Launch;
 /// <summary>
 /// Decides how the companion sits in front of Nexon Game Manager.
 /// The ngm:// argument is a login handoff. Callers may pass that string
-/// through to NGM64.exe. They must not store it, log it, or take it apart.
+/// through to NGM64.exe. The last Old School Maple handoff may be kept on
+/// this PC so Play can send it again. It is not logged or sent anywhere else.
 /// </summary>
 public static class NgmLaunch
 {

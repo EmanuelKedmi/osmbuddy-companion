@@ -94,6 +94,81 @@ public class NgmLaunchTests
     }
 
     [Fact]
+    public void Inspect_keeps_the_game_and_drops_the_login()
+    {
+        const string token = "12345678:super-secret-token";
+        const string session = "session-secret-a2sk";
+        var raw = "-dll:platform.nexon.com/NGM/Bin/NGMDll.dll:1 -locale:KR -mode:launch -game:'106603@1585' -token:'"
+            + token + "' -passarg:'WebStart' -a2sk:'" + session
+            + "' -position:'GameWeb|https://maplestoryworlds.nexon.com/en/play/ac4b74314918466b958744404215cef1/?ticket=nope'";
+        var report = NgmLaunchInspect.Describe("ngm://launch/" + Uri.EscapeDataString(raw));
+
+        Assert.NotNull(report);
+        Assert.Equal("106603@1585", report.Game);
+        Assert.Equal("12345678", report.MemberId);
+        Assert.DoesNotContain("super-secret-token", report.Text);
+        Assert.DoesNotContain(session, report.Text);
+        Assert.DoesNotContain("nope", report.Text);
+        Assert.Contains("flags: dll, locale, mode, game, token, passarg, a2sk, position", report.Text);
+        Assert.Contains("locale: KR", report.Text);
+        Assert.Contains("passarg: WebStart", report.Text);
+        Assert.Contains("shape numeric-id-then-separator, memberId 12345678", report.Text);
+        Assert.Contains("a2sk: present, length " + session.Length + ", shape opaque", report.Text);
+        Assert.Contains("ac4b74314918466b958744404215cef1", report.Text);
+    }
+
+    [Fact]
+    public void Inspect_describes_a_worlds_handoff_without_its_secrets()
+    {
+        const string insign = "12345678:insign-secret-value-padding-padding-padding-padding-padding-xx";
+        const string pass = "blob-ac4b74314918466b958744404215cef1-secret-passarg-value-that-is-long-enough-to-hide";
+        var raw = "-mode:launch -game:'106603@1585' -passarg:'" + pass + "' -insign_token:'" + insign
+            + "' -position:'GameWeb|https://maplestoryworlds.nexon.com/en/play/ac4b74314918466b958744404215cef1/'";
+        var report = NgmLaunchInspect.Describe("ngm://launch/" + raw);
+
+        Assert.NotNull(report);
+        Assert.Equal("12345678", report.MemberId);
+        Assert.DoesNotContain("insign-secret", report.Text);
+        Assert.DoesNotContain("secret-passarg", report.Text);
+        Assert.Contains("insign_token: present, length " + insign.Length + ", shape numeric-id-then-separator, memberId 12345678", report.Text);
+        Assert.Contains("passarg: present, length " + pass.Length + ", shape opaque, embeds the world id", report.Text);
+    }
+
+    [Fact]
+    public void Inspect_leaves_an_opaque_token_unnamed()
+    {
+        var report = NgmLaunchInspect.Describe("ngm://launch/ -mode:launch -game:106498:0 -token:'not-a-member'");
+
+        Assert.NotNull(report);
+        Assert.Equal("106498:0", report.Game);
+        Assert.Null(report.MemberId);
+        Assert.DoesNotContain("not-a-member", report.Text);
+        Assert.Contains("token: present, length 12, shape opaque", report.Text);
+    }
+
+    [Fact]
+    public void Osm_launch_is_worlds_plus_the_old_school_world()
+    {
+        var osm = "ngm://launch/ -mode:launch -game:'106603@1585' -position:'GameWeb|https://maplestoryworlds.nexon.com/en/play/"
+            + NgmLaunchInspect.OsmWorldId + "/'";
+        var otherWorld = "ngm://launch/ -mode:launch -game:'106603@1585' -position:'GameWeb|https://maplestoryworlds.nexon.com/en/play/ffffffffffffffffffffffffffffffff/'";
+        var maple = "ngm://launch/ -game:589825:0 -position:'GameWeb|https://maplestory.nexon.com/'";
+        var fromPassarg = "ngm://launch/ -game:106603@1585 -passarg:'prefix-" + NgmLaunchInspect.OsmWorldId + "-suffix'";
+
+        Assert.True(NgmLaunchInspect.IsOsmLaunch(osm));
+        Assert.True(NgmLaunchInspect.IsOsmLaunch(fromPassarg));
+        Assert.False(NgmLaunchInspect.IsOsmLaunch(otherWorld));
+        Assert.False(NgmLaunchInspect.IsOsmLaunch(maple));
+        Assert.False(NgmLaunchInspect.IsOsmLaunch(null));
+    }
+
+    [Fact]
+    public void Inspect_ignores_a_string_that_is_not_a_launch()
+    {
+        Assert.Null(NgmLaunchInspect.Describe("https://maplestoryworlds.nexon.com/ngm://launch/"));
+    }
+
+    [Fact]
     public void Nothing_to_forward_to_leaves_the_handler_alone()
     {
         var plan = NgmLaunch.Decide(null, null, null, Ours);

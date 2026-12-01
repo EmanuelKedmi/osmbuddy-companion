@@ -13,6 +13,11 @@ public partial class App : Application
         else
             NgmProtocol.Uninstall();
         var primary = SingleInstance.TryBecomePrimary();
+        if (launch != null)
+        {
+            NgmLaunchRecord.Write(launch);
+            NgmSavedLaunch.Save(launch);
+        }
         var handedToNgm = launch != null && NgmProtocol.TryForward(launch);
         if (!primary)
         {
