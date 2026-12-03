@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Runtime.InteropServices;
 using System.Windows;
 using System.Windows.Interop;
@@ -53,6 +54,7 @@ public sealed class InGameNotes : IDisposable
     private int? _mapId;
     private IReadOnlyList<MobCandidate> _mobCandidates = [];
     private int _mobIndex;
+    private MobHoverTiming? _mobTiming;
 
     public InGameNotes(HoverMarket? market = null)
     {
@@ -298,6 +300,7 @@ public sealed class InGameNotes : IDisposable
             && Math.Abs(cursorX - _hitCursorX) + Math.Abs(cursorY - _hitCursorY) <= 48)
         {
             _misses = 0;
+            if (_mobTiming != null) _mobTiming.FromHold = true;
             ShowSettledMob(_names.Ready(mobHash, ++_sampleId, () => null));
             return;
         }
@@ -366,9 +369,16 @@ public sealed class InGameNotes : IDisposable
         const int bandHeight = 96;
         var left = cursorX - bandWidth / 2;
         var top = cursorY - bandHeight + 12;
+        var timing = new MobHoverTiming();
+        var recognize = Stopwatch.StartNew();
+        var stage = Stopwatch.StartNew();
         var shot = HoverSample.Copy(_share!, client, left, top, bandWidth, bandHeight);
+        timing.CropMs = stage.ElapsedMilliseconds;
         if (shot == null)
         {
+            timing.RecognizeMs = recognize.ElapsedMilliseconds;
+            _mobTiming = timing;
+            MobHoverLog.Append(timing);
             Miss();
             return;
         }
@@ -388,25 +398,39 @@ public sealed class InGameNotes : IDisposable
         if (!WindowsOcr.IsAvailable)
         {
             _titleHash = null;
+            timing.RecognizeMs = recognize.ElapsedMilliseconds;
+            _mobTiming = timing;
+            MobHoverLog.Append(timing);
             ShowSettledMob(null);
             return;
         }
 
+        stage.Restart();
         var ink = TooltipTitle.Ink(frame.Bgra, frame.Width, frame.Height, stride, band, 2);
+        timing.InkMs = stage.ElapsedMilliseconds;
+        stage.Restart();
         var lines = WindowsOcr.ReadLines(ink.Bgra, ink.Width, ink.Height);
+        timing.OcrMs = stage.ElapsedMilliseconds;
+        stage.Restart();
         var ranked = MobCatalog.RankLines(lines, _mapId);
+        timing.RankMs = stage.ElapsedMilliseconds;
+        timing.RecognizeMs = recognize.ElapsedMilliseconds;
+        timing.Candidates = ranked.Count;
+        timing.RawOcr = MobNameplate.FromLines(lines);
+        _mobTiming = timing;
+
         if (ranked.Count == 0)
         {
             _titleHash = null;
             _mobCandidates = [];
-            var raw = MobNameplate.FromLines(lines);
+            MobHoverLog.Append(timing);
             if (_pinned) return;
             _title = null;
             Conceal();
-            if (!string.IsNullOrWhiteSpace(raw))
+            if (!string.IsNullOrWhiteSpace(timing.RawOcr))
             {
                 _misses = 0;
-                _panel.SetStatus($"No catalog match for “{raw}”.");
+                _panel.SetStatus(timing.StatusLine());
                 return;
             }
 
@@ -418,6 +442,7 @@ public sealed class InGameNotes : IDisposable
         _mobCandidates = ranked;
         _mobIndex = 0;
         var catalogName = ranked[0].Mob.Name;
+        timing.Name = catalogName;
         // Stable key = catalog name, so NameHold accepts on the next tick even
         // when the sprite under the crop keeps changing.
         var hash = StringComparer.OrdinalIgnoreCase.GetHashCode(catalogName);
@@ -473,7 +498,14 @@ public sealed class InGameNotes : IDisposable
             if (_pinned) return;
             _title = null;
             Conceal();
-            _panel.SetStatus(WindowsOcr.IsAvailable ? "Reading the monster…" : WindowsOcr.Status);
+            if (!WindowsOcr.IsAvailable)
+            {
+                _panel.SetStatus(WindowsOcr.Status);
+                return;
+            }
+
+            _panel.SetStatus(_mobTiming?.StatusLine() ?? "Reading the monster…");
+            if (_mobTiming is { Candidates: > 0 }) MobHoverLog.Append(_mobTiming);
             return;
         }
 
@@ -484,8 +516,17 @@ public sealed class InGameNotes : IDisposable
         }
 
         _title = name;
-        _panel.SetStatus(_title);
+        if (_mobTiming != null) _mobTiming.Name = name;
         Present(_title);
+        if (_mobTiming != null)
+        {
+            _mobTiming.CardShown = _card.IsVisible;
+            MobHoverLog.Append(_mobTiming);
+            _panel.SetStatus(_mobTiming.StatusLine(name));
+            return;
+        }
+
+        _panel.SetStatus(name);
     }
 
     private static PixelRect Shift(PixelRect rect, int originX, int originY) =>
@@ -532,6 +573,7 @@ public sealed class InGameNotes : IDisposable
         _monsterMode = false;
         _mobCandidates = [];
         _mobIndex = 0;
+        _mobTiming = null;
     }
 
     private void Present(string name)
@@ -542,6 +584,7 @@ public sealed class InGameNotes : IDisposable
         if (!_card.IsVisible || !string.Equals(_shownItem, key, StringComparison.Ordinal)) BindCard(name);
         if (!_card.IsVisible && _shownItem == null) return;
 
+        var placeWatch = _monsterMode ? Stopwatch.StartNew() : null;
         var (scaleX, scaleY) = OverlayChrome.Scale(_card);
         var place = NotesLayout.BesideTooltip(
             anchor.X,
@@ -553,6 +596,12 @@ public sealed class InGameNotes : IDisposable
             (int)Math.Ceiling(_card.Width * scaleX),
             (int)Math.Ceiling(_card.BodyHeight * scaleY));
         _card.MoveTo(client.X + place.X, client.Y + place.Y);
+        if (placeWatch != null && _mobTiming != null)
+        {
+            // Placement after the card content is built.
+            _mobTiming.ShowMs += placeWatch.ElapsedMilliseconds;
+            _mobTiming.BindMs += placeWatch.ElapsedMilliseconds;
+        }
     }
 
     private string CardKey(string name) =>
@@ -571,19 +620,26 @@ public sealed class InGameNotes : IDisposable
     private void BindCard(string name)
     {
         HoverRead read;
+        var timing = _monsterMode ? (_mobTiming ?? new MobHoverTiming { Name = name }) : null;
+        var bind = timing != null ? Stopwatch.StartNew() : null;
         if (_monsterMode && _mobCandidates.Count > 0)
         {
             _mobIndex = Math.Clamp(_mobIndex, 0, _mobCandidates.Count - 1);
             var mob = _mobCandidates[_mobIndex].Mob;
+            var stage = Stopwatch.StartNew();
+            var drops = MobDrops.For(mob);
+            timing!.DropsMs = stage.ElapsedMilliseconds;
             read = new HoverRead
             {
                 ItemName = mob.Name,
                 MobCandidates = _mobCandidates,
                 SelectedMobIndex = _mobIndex,
                 Mob = mob,
-                Drops = MobDrops.For(mob),
+                Drops = drops,
                 Pinned = _pinned,
             };
+            timing.Name = mob.Name;
+            timing.Candidates = _mobCandidates.Count;
         }
         else
         {
@@ -603,15 +659,25 @@ public sealed class InGameNotes : IDisposable
             };
         }
 
+        var compose = timing != null ? Stopwatch.StartNew() : null;
         var view = HoverSections.Compose(read, _ui.IsEnabled, _ui.IsExpanded);
+        if (timing != null && compose != null) timing.ComposeMs = compose.ElapsedMilliseconds;
         if (view == null)
         {
             _shownItem = null;
             Conceal();
+            if (timing != null)
+            {
+                timing.BindMs = bind!.ElapsedMilliseconds;
+                _mobTiming = timing;
+                MobHoverLog.Append(timing);
+            }
+
             return;
         }
 
         _shownItem = CardKey(name);
+        var show = timing != null ? Stopwatch.StartNew() : null;
         _card.Show(
             view,
             id =>
@@ -621,6 +687,12 @@ public sealed class InGameNotes : IDisposable
                 if (_title != null) Present(_title);
             },
             SelectMobMatch);
+        if (timing != null && show != null && bind != null)
+        {
+            timing.ShowMs = show.ElapsedMilliseconds;
+            timing.BindMs = bind.ElapsedMilliseconds;
+            _mobTiming = timing;
+        }
     }
 
     private void SelectMobMatch(int index)
