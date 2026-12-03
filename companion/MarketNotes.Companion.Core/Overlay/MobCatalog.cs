@@ -72,6 +72,12 @@ public static class MobCatalog
     public static Uri ArtUri(int mobId) =>
         new($"https://maplestory.io/api/GMS/62/mob/{mobId}/render/stand");
 
+    /// <summary>
+    /// Inventory icon for a drop row. Meso (id 0) has no item icon on the CDN.
+    /// </summary>
+    public static Uri? ItemIconUri(int itemId) =>
+        itemId <= 0 ? null : new($"https://maplestory.io/api/GMS/62/item/{itemId}/icon");
+
     private static void Ensure()
     {
         if (_mobs != null) return;

@@ -290,14 +290,7 @@ public partial class MapMonsterRosterWindow : Window
         var limit = Math.Min(drops.Count, 28);
         for (var i = 0; i < limit; i++)
         {
-            list.Children.Add(new TextBlock
-            {
-                Text = MobDrops.Line(drops[i]),
-                TextWrapping = TextWrapping.Wrap,
-                Foreground = BodyText,
-                FontSize = 12,
-                Margin = new Thickness(0, 1, 0, 0),
-            });
+            list.Children.Add(DropRow(drops[i]));
         }
 
         if (drops.Count > limit)
@@ -314,6 +307,99 @@ public partial class MapMonsterRosterWindow : Window
         stack.Children.Add(list);
         return stack;
     }
+
+    private static UIElement DropRow(MobDropRow drop)
+    {
+        var row = new DockPanel { LastChildFill = true, Margin = new Thickness(0, 2, 0, 2) };
+        var icon = DropIcon(drop);
+        DockPanel.SetDock(icon, Dock.Left);
+        row.Children.Add(icon);
+        row.Children.Add(new TextBlock
+        {
+            Text = MobDrops.Line(drop),
+            TextWrapping = TextWrapping.Wrap,
+            Foreground = BodyText,
+            FontSize = 12,
+            VerticalAlignment = VerticalAlignment.Center,
+            Margin = new Thickness(8, 0, 0, 0),
+        });
+        return row;
+    }
+
+    private static UIElement DropIcon(MobDropRow drop)
+    {
+        const double size = 28;
+        var frame = new Border
+        {
+            Width = size,
+            Height = size,
+            Background = ArtMatte,
+            CornerRadius = new CornerRadius(4),
+            ClipToBounds = true,
+            VerticalAlignment = VerticalAlignment.Top,
+        };
+
+        if (drop.Meso || drop.ItemId <= 0)
+        {
+            frame.Child = MesoGlyph();
+            return frame;
+        }
+
+        var image = new Image
+        {
+            Stretch = Stretch.Uniform,
+            HorizontalAlignment = HorizontalAlignment.Center,
+            VerticalAlignment = VerticalAlignment.Center,
+            MaxWidth = size - 2,
+            MaxHeight = size - 2,
+        };
+        image.ImageFailed += (_, _) => frame.Child = MissingGlyph();
+        try
+        {
+            var uri = MobCatalog.ItemIconUri(drop.ItemId);
+            if (uri == null)
+            {
+                frame.Child = MissingGlyph();
+                return frame;
+            }
+
+            var bitmap = new BitmapImage();
+            bitmap.BeginInit();
+            bitmap.UriSource = uri;
+            // Async load so a long drop list does not freeze the roster open.
+            bitmap.CacheOption = BitmapCacheOption.OnDemand;
+            bitmap.CreateOptions = BitmapCreateOptions.IgnoreImageCache;
+            bitmap.DecodePixelWidth = (int)(size * 2);
+            bitmap.EndInit();
+            image.Source = bitmap;
+            frame.Child = image;
+        }
+        catch
+        {
+            frame.Child = MissingGlyph();
+        }
+
+        return frame;
+    }
+
+    private static UIElement MesoGlyph() => new TextBlock
+    {
+        Text = "M",
+        FontWeight = FontWeights.Bold,
+        FontSize = 13,
+        Foreground = LevelFill,
+        HorizontalAlignment = HorizontalAlignment.Center,
+        VerticalAlignment = VerticalAlignment.Center,
+    };
+
+    private static UIElement MissingGlyph() => new TextBlock
+    {
+        Text = "·",
+        FontSize = 16,
+        Foreground = MutedText,
+        HorizontalAlignment = HorizontalAlignment.Center,
+        VerticalAlignment = VerticalAlignment.Center,
+    };
 
     private void Close_Click(object sender, RoutedEventArgs e) => CloseRequested?.Invoke();
 }

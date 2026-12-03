@@ -50,6 +50,15 @@ public class MapMonsterRosterTests
     }
 
     [Fact]
+    public void Item_icon_uri_points_at_gms62_item_icon()
+    {
+        Assert.Equal(
+            "https://maplestory.io/api/GMS/62/item/2000005/icon",
+            MobCatalog.ItemIconUri(2000005)!.AbsoluteUri);
+        Assert.Null(MobCatalog.ItemIconUri(0));
+    }
+
+    [Fact]
     public void Item_notes_options_do_not_include_monster_sections()
     {
         Assert.DoesNotContain(HoverSections.Options, option => option.Id is "mob-stats" or "mob-drops");
