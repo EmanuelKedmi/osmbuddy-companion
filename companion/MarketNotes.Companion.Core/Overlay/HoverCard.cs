@@ -402,6 +402,9 @@ public sealed class InGameUi
 
     public bool MonsterNotesEnabled => IsEnabled("mob-stats") || IsEnabled("mob-drops");
 
+    public bool ItemNotesEnabled =>
+        IsEnabled("gear-rolls") || IsEnabled("price-trend") || IsEnabled("active-shops");
+
     public bool Open { get; private set; }
 
     /// <summary>True while a section on the menu is selected. The menu itself can be closed.</summary>

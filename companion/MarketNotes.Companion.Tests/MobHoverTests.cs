@@ -113,10 +113,16 @@ public class MobHoverTests
     {
         var ui = new InGameUi();
         Assert.True(ui.IsEnabled("gear-rolls"));
+        Assert.True(ui.ItemNotesEnabled);
         Assert.False(ui.IsEnabled("mob-stats"));
         Assert.False(ui.IsEnabled("mob-drops"));
         Assert.False(ui.MonsterNotesEnabled);
         ui.SetEnabled("mob-stats", true);
+        Assert.True(ui.MonsterNotesEnabled);
+        ui.SetEnabled("gear-rolls", false);
+        ui.SetEnabled("price-trend", false);
+        ui.SetEnabled("active-shops", false);
+        Assert.False(ui.ItemNotesEnabled);
         Assert.True(ui.MonsterNotesEnabled);
     }
 

@@ -272,7 +272,10 @@ public sealed class InGameNotes : IDisposable
 
         if (CursorOnCard()) return;
 
-        if (_titleAt is { } held
+        // Item tooltips: pixel-hash hold. Monster path settles on catalog name
+        // (sprites thrash pixel hashes), so skip this fast path in monster mode.
+        if (!_monsterMode
+            && _titleAt is { } held
             && Math.Abs(cursorX - _hitCursorX) + Math.Abs(cursorY - _hitCursorY) <= 24
             && _titleHash is int heldHash)
         {
@@ -283,11 +286,20 @@ public sealed class InGameNotes : IDisposable
                 if (again == heldHash && _names.HasCandidate)
                 {
                     _misses = 0;
-                    if (_monsterMode) ShowSettledMob(_names.Ready(again, ++_sampleId, () => null));
-                    else ShowSettled(_names.Ready(again, ++_sampleId, () => null));
+                    ShowSettled(_names.Ready(again, ++_sampleId, () => null));
                     return;
                 }
             }
+        }
+
+        if (_monsterMode
+            && _titleHash is int mobHash
+            && _names.HasCandidate
+            && Math.Abs(cursorX - _hitCursorX) + Math.Abs(cursorY - _hitCursorY) <= 48)
+        {
+            _misses = 0;
+            ShowSettledMob(_names.Ready(mobHash, ++_sampleId, () => null));
+            return;
         }
 
         var shot = HoverSample.Copy(_share, client, cursorX - 620, cursorY - 700, 1240, 1220);
@@ -299,7 +311,11 @@ public sealed class InGameNotes : IDisposable
 
         var frame = shot.Value.Frame;
         var stride = frame.Width * 4;
-        var found = ItemTooltipFinder.Find(frame.Bgra, frame.Width, frame.Height, stride, cursorX - shot.Value.OriginX, cursorY - shot.Value.OriginY);
+        // Item tips win only when an item Notes section is on. Monster-only
+        // mode must not bind a pale-square false positive into an empty card.
+        var found = _ui.ItemNotesEnabled
+            ? ItemTooltipFinder.Find(frame.Bgra, frame.Width, frame.Height, stride, cursorX - shot.Value.OriginX, cursorY - shot.Value.OriginY)
+            : null;
         if (found != null)
         {
             ReadItemTooltip(found.Value, shot.Value, frame, stride, cursorX, cursorY);
@@ -360,26 +376,54 @@ public sealed class InGameNotes : IDisposable
         var frame = shot.Value.Frame;
         var stride = frame.Width * 4;
         var band = new PixelRect(0, 0, frame.Width, frame.Height);
-        var hash = TooltipTitle.Hash(frame.Bgra, frame.Width, frame.Height, stride, band);
         _monsterMode = true;
-        _misses = 0;
         _hitCursorX = cursorX;
         _hitCursorY = cursorY;
         _anchor = new PixelRect(cursorX - 24, cursorY - 24, 48, 48);
+        // Hold the nameplate crop for the near-cursor fast path, but settle on
+        // the catalog name — pixel hashes thrash on animated sprites.
         _titleAt = new PixelRect(shot.Value.OriginX, shot.Value.OriginY, frame.Width, frame.Height);
-        _titleHash = hash;
         _inkScale = 2;
-        ShowSettledMob(_names.Ready(hash, ++_sampleId, () =>
+
+        if (!WindowsOcr.IsAvailable)
         {
-            if (!WindowsOcr.IsAvailable) return null;
-            var ink = TooltipTitle.Ink(frame.Bgra, frame.Width, frame.Height, stride, band, 2);
-            var lines = WindowsOcr.ReadLines(ink.Bgra, ink.Width, ink.Height);
-            var ranked = MobCatalog.RankLines(lines, _mapId);
-            if (ranked.Count == 0) return null;
-            _mobCandidates = ranked;
-            _mobIndex = 0;
-            return ranked[0].Mob.Name;
-        }));
+            _titleHash = null;
+            ShowSettledMob(null);
+            return;
+        }
+
+        var ink = TooltipTitle.Ink(frame.Bgra, frame.Width, frame.Height, stride, band, 2);
+        var lines = WindowsOcr.ReadLines(ink.Bgra, ink.Width, ink.Height);
+        var ranked = MobCatalog.RankLines(lines, _mapId);
+        if (ranked.Count == 0)
+        {
+            _titleHash = null;
+            _mobCandidates = [];
+            var raw = MobNameplate.FromLines(lines);
+            if (_pinned) return;
+            _title = null;
+            Conceal();
+            if (!string.IsNullOrWhiteSpace(raw))
+            {
+                _misses = 0;
+                _panel.SetStatus($"No catalog match for “{raw}”.");
+                return;
+            }
+
+            // Empty OCR: allow Miss() so status is not stuck on "Reading…".
+            Miss();
+            return;
+        }
+
+        _mobCandidates = ranked;
+        _mobIndex = 0;
+        var top = ranked[0].Mob.Name;
+        // Stable key = catalog name, so NameHold accepts on the next tick even
+        // when the sprite under the crop keeps changing.
+        var hash = StringComparer.OrdinalIgnoreCase.GetHashCode(top);
+        _titleHash = hash;
+        _misses = 0;
+        ShowSettledMob(_names.Ready(hash, ++_sampleId, () => top));
     }
 
     private void Miss()
