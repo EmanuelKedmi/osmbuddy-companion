@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media;
@@ -7,6 +8,15 @@ namespace MarketNotes.Companion.Overlay;
 
 public partial class HoverCardWindow : Window
 {
+    private static readonly Brush HeaderFill = Freeze(new SolidColorBrush(Color.FromRgb(0x2B, 0x24, 0x22)));
+    private static readonly Brush HeaderText = Freeze(new SolidColorBrush(Color.FromRgb(0xF4, 0xEB, 0xDE)));
+    private static readonly Brush BodyText = Freeze(new SolidColorBrush(Color.FromRgb(0x3F, 0x2E, 0x27)));
+    private static readonly Brush MutedText = Freeze(new SolidColorBrush(Color.FromRgb(0x6B, 0x53, 0x44)));
+    private static readonly Brush TrackFill = Freeze(new SolidColorBrush(Color.FromRgb(0xE4, 0xD7, 0xC3)));
+    private static readonly Brush NeedleFill = Freeze(new SolidColorBrush(Color.FromRgb(0xE8, 0x7A, 0x2C)));
+    private static readonly Brush EmphasisText = Freeze(new SolidColorBrush(Color.FromRgb(0x5C, 0x24, 0x1C)));
+    private static readonly Brush RowLine = Freeze(new SolidColorBrush(Color.FromRgb(0xE0, 0xD2, 0xBC)));
+
     private Action<string>? _toggle;
 
     public HoverCardWindow()
@@ -15,13 +25,19 @@ public partial class HoverCardWindow : Window
         OverlayChrome.ToolWindow(this);
     }
 
+    private static Brush Freeze(SolidColorBrush brush)
+    {
+        brush.Freeze();
+        return brush;
+    }
+
     public double BodyHeight
     {
         get
         {
             UpdateLayout();
             if (ActualHeight > 1) return ActualHeight;
-            Measure(new Size(280, 1600));
+            Measure(new Size(340, 1600));
             return Math.Max(1, DesiredSize.Height);
         }
     }
@@ -45,25 +61,26 @@ public partial class HoverCardWindow : Window
 
     private UIElement SectionBlock(HoverSectionView section)
     {
-        var stack = new StackPanel { Margin = new Thickness(0, 8, 0, 0) };
-        stack.Children.Add(new TextBlock
+        var stack = new StackPanel { Margin = new Thickness(0, 10, 0, 0) };
+        stack.Children.Add(SectionHeader(section.Title));
+
+        if (section.Stats.Count > 0)
         {
-            Text = section.Title,
-            FontSize = 11,
-            Foreground = new SolidColorBrush(Color.FromRgb(0x6B, 0x53, 0x44)),
-        });
-        foreach (var line in section.Lines)
+            stack.Children.Add(StatsTable(section.Stats));
+        }
+        else
         {
-            stack.Children.Add(new TextBlock
+            foreach (var line in section.Lines)
             {
-                Text = line.Text,
-                TextWrapping = TextWrapping.Wrap,
-                Margin = new Thickness(0, 2, 0, 0),
-                Foreground = new SolidColorBrush(line.Emphasis
-                    ? Color.FromRgb(0x5C, 0x24, 0x1C)
-                    : Color.FromRgb(0x3F, 0x2E, 0x27)),
-                FontWeight = line.Emphasis ? FontWeights.SemiBold : FontWeights.Normal,
-            });
+                stack.Children.Add(new TextBlock
+                {
+                    Text = line.Text,
+                    TextWrapping = TextWrapping.Wrap,
+                    Margin = new Thickness(0, 3, 0, 0),
+                    Foreground = line.Emphasis ? EmphasisText : BodyText,
+                    FontWeight = line.Emphasis ? FontWeights.SemiBold : FontWeights.Normal,
+                });
+            }
         }
 
         if (section.Trend.Count >= 2) stack.Children.Add(Spark(section.Trend));
@@ -85,9 +102,168 @@ public partial class HoverCardWindow : Window
         return stack;
     }
 
+    private static UIElement SectionHeader(string title)
+    {
+        return new Border
+        {
+            Background = HeaderFill,
+            CornerRadius = new CornerRadius(3),
+            Padding = new Thickness(8, 4, 8, 4),
+            Margin = new Thickness(0, 0, 0, 4),
+            Child = new TextBlock
+            {
+                Text = title,
+                FontSize = 11,
+                FontWeight = FontWeights.SemiBold,
+                Foreground = HeaderText,
+            },
+        };
+    }
+
+    private static UIElement StatsTable(IReadOnlyList<GearStatRow> rows)
+    {
+        var grid = new Grid { Margin = new Thickness(0, 2, 0, 0) };
+        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(96) });
+        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(54) });
+        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(64) });
+        grid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        AddCell(grid, 0, 0, HeaderLabel("Stat"));
+        AddCell(grid, 0, 1, HeaderLabel("Range"));
+        AddCell(grid, 0, 2, HeaderLabel("Roll"));
+        AddCell(grid, 0, 3, HeaderLabel("Average"));
+
+        for (var i = 0; i < rows.Count; i++)
+        {
+            var row = rows[i];
+            var index = i + 1;
+            grid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+            if (i > 0)
+            {
+                var rule = new Border
+                {
+                    BorderBrush = RowLine,
+                    BorderThickness = new Thickness(0, 1, 0, 0),
+                    Margin = new Thickness(0, 2, 0, 0),
+                };
+                Grid.SetRow(rule, index);
+                Grid.SetColumnSpan(rule, 4);
+                grid.Children.Add(rule);
+            }
+
+            AddCell(grid, index, 0, Cell(row.Stat, BodyText));
+            AddCell(grid, index, 1, Cell(row.Range, BodyText));
+            AddCell(grid, index, 2, NeedleBar(row.Needle, row.Rolled));
+            AddCell(grid, index, 3, AverageCell(row));
+        }
+
+        return grid;
+    }
+
+    private static TextBlock HeaderLabel(string text) => new()
+    {
+        Text = text,
+        FontSize = 10,
+        Foreground = MutedText,
+        FontWeight = FontWeights.SemiBold,
+        Margin = new Thickness(0, 0, 4, 2),
+    };
+
+    private static TextBlock Cell(string text, Brush brush) => new()
+    {
+        Text = text,
+        FontSize = 12,
+        Foreground = brush,
+        VerticalAlignment = VerticalAlignment.Center,
+        Margin = new Thickness(0, 4, 4, 4),
+        TextWrapping = TextWrapping.Wrap,
+    };
+
+    private static UIElement AverageCell(GearStatRow row)
+    {
+        var panel = new StackPanel
+        {
+            Orientation = Orientation.Horizontal,
+            VerticalAlignment = VerticalAlignment.Center,
+            Margin = new Thickness(0, 4, 0, 4),
+        };
+        panel.Children.Add(new TextBlock
+        {
+            Text = row.Average.ToString(CultureInfo.InvariantCulture),
+            FontSize = 12,
+            Foreground = BodyText,
+            VerticalAlignment = VerticalAlignment.Center,
+        });
+        if (!string.IsNullOrEmpty(row.Delta))
+        {
+            panel.Children.Add(new TextBlock
+            {
+                Text = " " + row.Delta,
+                FontSize = 12,
+                FontWeight = FontWeights.Bold,
+                Foreground = EmphasisText,
+                VerticalAlignment = VerticalAlignment.Center,
+            });
+        }
+
+        return panel;
+    }
+
+    private static UIElement NeedleBar(double needle, int? rolled)
+    {
+        const double width = 88;
+        const double height = 12;
+        var canvas = new Canvas
+        {
+            Width = width,
+            Height = height,
+            Margin = new Thickness(0, 5, 4, 5),
+            VerticalAlignment = VerticalAlignment.Center,
+            ToolTip = rolled is int value ? value.ToString(CultureInfo.InvariantCulture) : "Roll unknown",
+        };
+        canvas.Children.Add(new Rectangle
+        {
+            Width = width,
+            Height = height,
+            RadiusX = 3,
+            RadiusY = 3,
+            Fill = TrackFill,
+        });
+        var mid = width / 2;
+        canvas.Children.Add(new Line
+        {
+            X1 = mid,
+            X2 = mid,
+            Y1 = 1,
+            Y2 = height - 1,
+            Stroke = MutedText,
+            StrokeThickness = 1,
+            Opacity = 0.45,
+        });
+        var x = 3 + (width - 6) * Math.Clamp(needle, 0, 1);
+        canvas.Children.Add(new Rectangle
+        {
+            Width = 3,
+            Height = height - 2,
+            Fill = NeedleFill,
+            RadiusX = 1,
+            RadiusY = 1,
+        });
+        Canvas.SetLeft(canvas.Children[^1], x - 1.5);
+        Canvas.SetTop(canvas.Children[^1], 1);
+        return canvas;
+    }
+
+    private static void AddCell(Grid grid, int row, int column, UIElement child)
+    {
+        Grid.SetRow(child, row);
+        Grid.SetColumn(child, column);
+        grid.Children.Add(child);
+    }
+
     private static UIElement Spark(IReadOnlyList<double> trend)
     {
-        const double width = 248;
+        const double width = 308;
         const double height = 36;
         var canvas = new Canvas
         {
