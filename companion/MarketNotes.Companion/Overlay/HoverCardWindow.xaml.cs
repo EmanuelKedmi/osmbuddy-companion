@@ -18,11 +18,18 @@ public partial class HoverCardWindow : Window
     private static readonly Brush RowLine = Freeze(new SolidColorBrush(Color.FromRgb(0xE0, 0xD2, 0xBC)));
 
     private Action<string>? _toggle;
+    private Action<int>? _selectMatch;
+    private HoverCardView? _view;
 
     public HoverCardWindow()
     {
         InitializeComponent();
         OverlayChrome.ToolWindow(this);
+        if (TryFindResource("OutlineButton") is Style style)
+        {
+            PrevMatchButton.Style = style;
+            NextMatchButton.Style = style;
+        }
     }
 
     private static Brush Freeze(SolidColorBrush brush)
@@ -42,10 +49,14 @@ public partial class HoverCardWindow : Window
         }
     }
 
-    public void Show(HoverCardView card, Action<string> toggle)
+    public void Show(HoverCardView card, Action<string> toggle, Action<int>? selectMatch = null)
     {
         _toggle = toggle;
+        _selectMatch = selectMatch;
+        _view = card;
         ItemTitle.Text = card.ItemName;
+        PinBadge.Visibility = card.Pinned ? Visibility.Visible : Visibility.Collapsed;
+        BindMatches(card);
         SectionsHost.Children.Clear();
         foreach (var section in card.Sections)
         {
@@ -59,20 +70,51 @@ public partial class HoverCardWindow : Window
         if (!IsVisible) Show();
     }
 
+    private void BindMatches(HoverCardView card)
+    {
+        if (!card.IsMonster || card.Matches.Count <= 1)
+        {
+            MatchBar.Visibility = Visibility.Collapsed;
+            return;
+        }
+
+        MatchBar.Visibility = Visibility.Visible;
+        var index = Math.Clamp(card.SelectedMatch, 0, card.Matches.Count - 1);
+        var choice = card.Matches[index];
+        MatchLabel.Text = choice.Confidence is int percent
+            ? $"{choice.Name} · {percent}% · {index + 1}/{card.Matches.Count}"
+            : $"{choice.Name} · {index + 1}/{card.Matches.Count}";
+    }
+
+    private void PrevMatch_Click(object sender, RoutedEventArgs e) => StepMatch(-1);
+
+    private void NextMatch_Click(object sender, RoutedEventArgs e) => StepMatch(1);
+
+    private void StepMatch(int delta)
+    {
+        if (_view == null || _view.Matches.Count <= 1 || _selectMatch == null) return;
+        var count = _view.Matches.Count;
+        var next = (_view.SelectedMatch + delta) % count;
+        if (next < 0) next += count;
+        _selectMatch(next);
+    }
+
     private UIElement SectionBlock(HoverSectionView section)
     {
         var stack = new StackPanel { Margin = new Thickness(0, 10, 0, 0) };
         stack.Children.Add(SectionHeader(section.Title));
 
+        UIElement body;
         if (section.Stats.Count > 0)
         {
-            stack.Children.Add(StatsTable(section.Stats));
+            body = StatsTable(section.Stats);
         }
         else
         {
+            var lines = new StackPanel();
             foreach (var line in section.Lines)
             {
-                stack.Children.Add(new TextBlock
+                lines.Children.Add(new TextBlock
                 {
                     Text = line.Text,
                     TextWrapping = TextWrapping.Wrap,
@@ -81,6 +123,23 @@ public partial class HoverCardWindow : Window
                     FontWeight = line.Emphasis ? FontWeights.SemiBold : FontWeights.Normal,
                 });
             }
+
+            body = lines;
+        }
+
+        if (section.ScrollBody)
+        {
+            stack.Children.Add(new ScrollViewer
+            {
+                MaxHeight = 220,
+                VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+                HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
+                Content = body,
+            });
+        }
+        else
+        {
+            stack.Children.Add(body);
         }
 
         if (section.Trend.Count >= 2) stack.Children.Add(Spark(section.Trend));
