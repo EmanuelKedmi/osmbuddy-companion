@@ -31,6 +31,8 @@ While a section is selected, the companion looks for the client's item tooltip n
 
 The card is a stack of sections. Price trend shows the database price, the median listing and the median sale for the hovered item from the website, and the low, the latest, and the high from shops this companion has read. The middle half of the prices is the bulk. A price in the top or bottom quarter is left out when it is at least 5× away from that bulk, so a 20,000,000 or 500,000,000 tag counts only when most prices are near it. Active shops says how many shops still have it, and the card expands to the owner, the place, and the price. Gear rolls lists the min, the average, and the max of each stat on a dropped equip. The base stat is the average. A positive stat rolls evenly down and up by the smaller of one tenth of that base, rounded up, and 5, or 10 for defense, HP, and MP. A scroll or a use item has no rolls. The panel's checkboxes turn sections on and off.
 
+Ctrl+Shift+X opens a separate map monster roster for the current minimap map. Each row shows stand art from maplestory.io (GMS/62), catalog stats, and possible drops. Magatia lab names that GMS v62 omits from `catalog.maps` come from `data/extra-maps.json`; which monsters appear still follows `catalog.mobs[].maps`. There is no per-mob hover OCR for this feature.
+
 Shop rows the FM scanner reads, and sales it marks, are the prices stored for that trend. They are written to `%LocalAppData%/MarketNotes.Companion/hover-market.json`. Sample rows are not stored. A shop that leaves the screen is no longer active. Its earlier prices stay on the trend.
 
 ## Modes

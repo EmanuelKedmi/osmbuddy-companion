@@ -153,20 +153,3 @@ public static class MobDrops
         return Regex.Replace(value.Trim(), @"\s+", " ");
     }
 }
-
-/// <summary>
-/// Pure sticky-pin hide rules for the hover card. Keeps the payload when the
-/// pointer leaves the subject so the user can reach the card and scroll.
-/// </summary>
-public static class HoverPin
-{
-    public static bool ShouldHideOnMiss(bool pinned) => !pinned;
-
-    public static bool ShouldReplace(bool pinned, string? shownKey, string? nextKey)
-    {
-        if (string.IsNullOrWhiteSpace(nextKey)) return false;
-        if (!pinned) return true;
-        if (string.IsNullOrWhiteSpace(shownKey)) return true;
-        return !string.Equals(shownKey.Trim(), nextKey.Trim(), StringComparison.OrdinalIgnoreCase);
-    }
-}

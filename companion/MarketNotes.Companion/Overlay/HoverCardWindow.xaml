@@ -3,7 +3,6 @@
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         Title="Item notes"
         Width="340"
-        MaxHeight="520"
         SizeToContent="Height"
         WindowStyle="None"
         AllowsTransparency="True"
@@ -19,52 +18,13 @@
             BorderThickness="1"
             CornerRadius="8"
             Padding="12">
-        <ScrollViewer VerticalScrollBarVisibility="Auto"
-                      HorizontalScrollBarVisibility="Disabled"
-                      MaxHeight="496">
-            <StackPanel>
-                <DockPanel LastChildFill="True">
-                    <TextBlock x:Name="PinBadge"
-                               DockPanel.Dock="Right"
-                               Text="Pinned"
-                               FontSize="11"
-                               FontWeight="SemiBold"
-                               Foreground="#9E342C"
-                               Margin="8,2,0,0"
-                               VerticalAlignment="Top"
-                               Visibility="Collapsed" />
-                    <TextBlock x:Name="ItemTitle"
-                               FontFamily="Georgia"
-                               FontSize="16"
-                               Foreground="#5C241C"
-                               TextWrapping="Wrap" />
-                </DockPanel>
-                <DockPanel x:Name="MatchBar"
-                           Margin="0,6,0,0"
-                           Visibility="Collapsed"
-                           LastChildFill="True">
-                    <Button x:Name="PrevMatchButton"
-                            DockPanel.Dock="Left"
-                            Content="‹"
-                            Width="28"
-                            Padding="0,2"
-                            Margin="0,0,6,0"
-                            Click="PrevMatch_Click" />
-                    <Button x:Name="NextMatchButton"
-                            DockPanel.Dock="Right"
-                            Content="›"
-                            Width="28"
-                            Padding="0,2"
-                            Margin="6,0,0,0"
-                            Click="NextMatch_Click" />
-                    <TextBlock x:Name="MatchLabel"
-                               VerticalAlignment="Center"
-                               TextWrapping="Wrap"
-                               Foreground="#6B5344"
-                               FontSize="12" />
-                </DockPanel>
-                <StackPanel x:Name="SectionsHost" Margin="0,8,0,0" />
-            </StackPanel>
-        </ScrollViewer>
+        <StackPanel>
+            <TextBlock x:Name="ItemTitle"
+                       FontFamily="Georgia"
+                       FontSize="16"
+                       Foreground="#5C241C"
+                       TextWrapping="Wrap" />
+            <StackPanel x:Name="SectionsHost" Margin="0,8,0,0" />
+        </StackPanel>
     </Border>
 </Window>

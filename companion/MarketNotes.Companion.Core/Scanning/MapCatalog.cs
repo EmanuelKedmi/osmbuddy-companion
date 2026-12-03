@@ -122,11 +122,23 @@ public static class MapCatalog
                     {
                         foreach (var map in maps.EnumerateArray())
                         {
-                            if (!map.TryGetProperty("id", out var idElement) || !idElement.TryGetInt32(out var id)) continue;
-                            var name = map.TryGetProperty("name", out var nameElement) ? nameElement.GetString() : null;
-                            var key = Norm(name);
-                            if (key.Length == 0 || found.ContainsKey(key)) continue;
-                            found[key] = (id, name!.Trim());
+                            AddMap(found, map);
+                        }
+                    }
+                }
+
+                // Magatia labs (and a few Ariant deserts) 404 on GMS v62, so
+                // catalog.maps omits them. Extra names let the minimap match;
+                // mobs still filter via catalog.mobs[].maps.
+                var extra = DataFiles.Find("extra-maps.json");
+                if (extra != null)
+                {
+                    using var doc = JsonDocument.Parse(File.ReadAllText(extra));
+                    if (doc.RootElement.TryGetProperty("maps", out var maps))
+                    {
+                        foreach (var map in maps.EnumerateArray())
+                        {
+                            AddMap(found, map);
                         }
                     }
                 }
@@ -139,6 +151,15 @@ public static class MapCatalog
             _byName = found;
             return found;
         }
+    }
+
+    private static void AddMap(Dictionary<string, (int Id, string Name)> found, JsonElement map)
+    {
+        if (!map.TryGetProperty("id", out var idElement) || !idElement.TryGetInt32(out var id)) return;
+        var name = map.TryGetProperty("name", out var nameElement) ? nameElement.GetString() : null;
+        var key = Norm(name);
+        if (key.Length == 0 || found.ContainsKey(key)) return;
+        found[key] = (id, name!.Trim());
     }
 
     private static string Norm(string? text)

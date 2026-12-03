@@ -39,33 +39,20 @@ public sealed class HoverSectionView
     public IReadOnlyList<double> Trend { get; init; } = [];
     /// <summary>Filled for the STATS section. Empty for pricing and shops.</summary>
     public IReadOnlyList<GearStatRow> Stats { get; init; } = [];
-    /// <summary>When true the section body should scroll (boss drop lists).</summary>
-    public bool ScrollBody { get; init; }
     public bool CanExpand { get; init; }
     public bool Expanded { get; init; }
     public string ExpandLabel { get; init; } = "";
-}
-
-/// <summary>One alternate mob match the user can switch to on the card.</summary>
-public sealed class HoverMatchChoice
-{
-    public required string Name { get; init; }
-    public int? Confidence { get; init; }
 }
 
 public sealed class HoverCardView
 {
     public required string ItemName { get; init; }
     public required IReadOnlyList<HoverSectionView> Sections { get; init; }
-    public bool IsMonster { get; init; }
-    public bool Pinned { get; init; }
-    public IReadOnlyList<HoverMatchChoice> Matches { get; init; } = [];
-    public int SelectedMatch { get; init; }
 }
 
 /// <summary>
-/// What the card knows about the hovered item or monster. A future section
-/// reads this and adds nothing else to the window.
+/// What the card knows about the hovered item. A future section reads this
+/// and adds nothing else to the window.
 /// </summary>
 public sealed class HoverRead
 {
@@ -78,12 +65,6 @@ public sealed class HoverRead
     public string? MarketStatus { get; set; }
     public IReadOnlyList<HoverShop> Shops { get; set; } = [];
     public IReadOnlyList<GearRoll> Rolls { get; set; } = [];
-    public IReadOnlyList<MobCandidate> MobCandidates { get; set; } = [];
-    public int SelectedMobIndex { get; set; }
-    public MobInfo? Mob { get; set; }
-    public IReadOnlyList<MobDropRow> Drops { get; set; } = [];
-    public bool Pinned { get; set; }
-    public bool IsMonster => Mob != null;
 }
 
 public interface IHoverSection
@@ -105,8 +86,6 @@ public static class HoverSections
     public static IReadOnlyList<IHoverSection> All { get; } =
     [
         new GearRollSection(),
-        new MobStatsSection(),
-        new MobDropsSection(),
         new PriceTrendSection(),
         new ActiveShopsSection(),
     ];
@@ -116,8 +95,6 @@ public static class HoverSections
         new("gear-rolls", "STATS", "Possible drop ranges, the roll on this copy, and how far each stat sits from average."),
         new("price-trend", "Pricing", "Database price, median listing and median sale from the website, and the low, latest, and high from shops this companion has read."),
         new("active-shops", "Active shops", "Shops still listing the item. The card expands to the owner, place, and price."),
-        new("mob-stats", "Monster", "Level, HP, EXP, attack, avoidability, and the other catalog stats for the hovered monster."),
-        new("mob-drops", "Possible drops", "Items that mob can drop, with quantity range and chance. Pin with Ctrl+Shift+X to scroll a long list."),
     ];
 
     public static HoverCardView? Compose(HoverRead read, Func<string, bool> enabled, Func<string, bool> expanded)
@@ -132,19 +109,7 @@ public static class HoverSections
         }
 
         if (sections.Count == 0) return null;
-        var matches = read.MobCandidates
-            .Select(row => new HoverMatchChoice { Name = row.Mob.Name, Confidence = row.Confidence })
-            .ToList();
-        var selected = Math.Clamp(read.SelectedMobIndex, 0, Math.Max(0, matches.Count - 1));
-        return new HoverCardView
-        {
-            ItemName = read.ItemName.Trim(),
-            Sections = sections,
-            IsMonster = read.IsMonster,
-            Pinned = read.Pinned,
-            Matches = matches,
-            SelectedMatch = selected,
-        };
+        return new HoverCardView { ItemName = read.ItemName.Trim(), Sections = sections };
     }
 
     public static string Meso(long value) => value.ToString("N0", CultureInfo.InvariantCulture);
@@ -155,9 +120,8 @@ public sealed class PriceTrendSection : IHoverSection
     public string Id => "price-trend";
     public int Order => 20;
 
-    public HoverSectionView? Build(HoverRead read, bool expanded)
+    public HoverSectionView Build(HoverRead read, bool expanded)
     {
-        if (read.IsMonster) return null;
         var lines = new List<HoverLine>();
         if (read.Quote.Meso is long meso)
         {
@@ -225,9 +189,8 @@ public sealed class ActiveShopsSection : IHoverSection
     public string Id => "active-shops";
     public int Order => 30;
 
-    public HoverSectionView? Build(HoverRead read, bool expanded)
+    public HoverSectionView Build(HoverRead read, bool expanded)
     {
-        if (read.IsMonster) return null;
         var shops = read.Shops.Where(shop => shop.Open && shop.PriceEach >= 1)
             .OrderBy(shop => shop.PriceEach)
             .ThenBy(shop => shop.Owner, StringComparer.OrdinalIgnoreCase)
@@ -275,7 +238,7 @@ public sealed class GearRollSection : IHoverSection
 
     public HoverSectionView? Build(HoverRead read, bool expanded)
     {
-        if (read.IsMonster || read.Rolls.Count == 0) return null;
+        if (read.Rolls.Count == 0) return null;
         var rows = new List<GearStatRow>();
         foreach (var roll in read.Rolls)
         {
@@ -316,74 +279,6 @@ public sealed class GearRollSection : IHoverSection
     }
 }
 
-public sealed class MobStatsSection : IHoverSection
-{
-    public string Id => "mob-stats";
-    public int Order => 12;
-
-    public HoverSectionView? Build(HoverRead read, bool expanded)
-    {
-        if (read.Mob is not { } mob) return null;
-        var lines = new List<HoverLine>
-        {
-            Line($"Level {mob.Level}", true),
-            Line($"HP {HoverSections.Meso(mob.Hp)}"),
-            Line($"EXP {HoverSections.Meso(mob.Exp)}"),
-            Line($"Weapon ATT {mob.Pad}"),
-            Line($"Magic ATT {mob.Mad}"),
-            Line($"Avoidability {mob.Eva}"),
-            Line($"Accuracy {mob.Acc}"),
-            Line($"Weapon Def {mob.Pdd}"),
-            Line($"Magic Def {mob.Mdd}"),
-        };
-        if (mob.Undead) lines.Add(Line("Undead", true));
-        if (mob.Boss) lines.Add(Line("Boss", true));
-        return new HoverSectionView
-        {
-            Id = Id,
-            Title = "Monster",
-            Lines = lines,
-        };
-    }
-
-    private static HoverLine Line(string text, bool emphasis = false) => new()
-    {
-        Text = text,
-        Emphasis = emphasis,
-    };
-}
-
-public sealed class MobDropsSection : IHoverSection
-{
-    public string Id => "mob-drops";
-    public int Order => 14;
-
-    public HoverSectionView? Build(HoverRead read, bool expanded)
-    {
-        if (!read.IsMonster) return null;
-        var lines = new List<HoverLine>();
-        if (read.Drops.Count == 0)
-        {
-            lines.Add(new HoverLine { Text = "No drop table in the catalog." });
-        }
-        else
-        {
-            foreach (var drop in read.Drops)
-            {
-                lines.Add(new HoverLine { Text = MobDrops.Line(drop) });
-            }
-        }
-
-        return new HoverSectionView
-        {
-            Id = Id,
-            Title = "Possible drops",
-            Lines = lines,
-            ScrollBody = read.Drops.Count > 12,
-        };
-    }
-}
-
 /// <summary>Open or closed, and which sections the card may draw.</summary>
 public sealed class InGameUi
 {
@@ -392,18 +287,8 @@ public sealed class InGameUi
 
     public InGameUi()
     {
-        // Item sections stay on by default. Monster notes start off so OCR
-        // does not run on every empty hover until the user asks for them.
-        _enabled = HoverSections.Options
-            .Where(option => option.Id is not ("mob-stats" or "mob-drops"))
-            .Select(option => option.Id)
-            .ToHashSet(StringComparer.Ordinal);
+        _enabled = HoverSections.Options.Select(option => option.Id).ToHashSet(StringComparer.Ordinal);
     }
-
-    public bool MonsterNotesEnabled => IsEnabled("mob-stats") || IsEnabled("mob-drops");
-
-    public bool ItemNotesEnabled =>
-        IsEnabled("gear-rolls") || IsEnabled("price-trend") || IsEnabled("active-shops");
 
     public bool Open { get; private set; }
 

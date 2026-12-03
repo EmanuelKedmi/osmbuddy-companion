@@ -1,0 +1,25 @@
+{
+  "note": "Map names missing from catalog.maps because GMS v62 404s them (Magatia labs, some Ariant desert). Roster and minimap match use these names; monsters still filter via catalog.mobs[].maps. Names from maplestory.io GMS/83.",
+  "maps": [
+    { "id": 261010001, "name": "Lab - Unit 101", "street": "Zenumist Research Institute" },
+    { "id": 261010002, "name": "Lab - Unit 102", "street": "Zenumist Research Institute" },
+    { "id": 261010003, "name": "Lab - Unit 103", "street": "Zenumist Research Institute" },
+    { "id": 261010101, "name": "Lab - Unit 201", "street": "Zenumist Research Institute" },
+    { "id": 261010102, "name": "Lab - Unit 202", "street": "Zenumist Research Institute" },
+    { "id": 261010103, "name": "Lab - Unit 203", "street": "Zenumist Research Institute" },
+    { "id": 261020100, "name": "Lab - Area A-1", "street": "Alcadno Research Institute" },
+    { "id": 261020200, "name": "Lab - Area B-1", "street": "Alcadno Research Institute" },
+    { "id": 261020300, "name": "Lab - Area C-1", "street": "Alcadno Research Institute" },
+    { "id": 261020400, "name": "Lab - Area C-2", "street": "Alcadno Research Institute" },
+    { "id": 261020401, "name": "Authorized Personnel Only", "street": "Hidden Street" },
+    { "id": 261020500, "name": "Lab - Area C-3", "street": "Alcadno Research Institute" },
+    { "id": 261020600, "name": "Lab - Area B-3", "street": "Alcadno Research Institute" },
+    { "id": 261020700, "name": "Lab - Area A-3", "street": "Alcadno Research Institute" },
+    { "id": 261030000, "name": "Lab - Secret Basement Path", "street": "Hidden Street" },
+    { "id": 260020500, "name": "Sahel 3", "street": "Sunset Road" },
+    { "id": 260020600, "name": "Sahel 2", "street": "Sunset Road" },
+    { "id": 260020610, "name": "The Desert of Serenity", "street": "Sunset Road" },
+    { "id": 260020620, "name": "The Desert of Dreams", "street": "Sunset Road" },
+    { "id": 260020700, "name": "Sahel 1", "street": "Sunset Road" }
+  ]
+}
