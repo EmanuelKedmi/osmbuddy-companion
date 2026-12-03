@@ -15,12 +15,12 @@ namespace MarketNotes.Companion.Overlay;
 public sealed class InGameNotes : IDisposable
 {
     private const int HotkeyId = 0x4D4E;
-    private const int PinHotkeyId = 0x4D51;
+    private const int PinHotkeyId = 0x4D58;
     private const int WmHotkey = 0x0312;
     private const uint ModControl = 0x0002;
     private const uint ModShift = 0x0004;
     private const uint VkM = 0x4D;
-    private const uint VkQ = 0x51;
+    private const uint VkX = 0x58;
     private const int VkEscape = 0x1B;
 
     private readonly InGameUi _ui = new();
@@ -87,7 +87,7 @@ public sealed class InGameNotes : IDisposable
             _hook = HwndSource.FromHwnd(_ownerHwnd);
             _hook?.AddHook(WndProc);
             RegisterHotKey(_ownerHwnd, HotkeyId, ModControl | ModShift, VkM);
-            RegisterHotKey(_ownerHwnd, PinHotkeyId, ModControl | ModShift, VkQ);
+            RegisterHotKey(_ownerHwnd, PinHotkeyId, ModControl | ModShift, VkX);
         };
     }
 

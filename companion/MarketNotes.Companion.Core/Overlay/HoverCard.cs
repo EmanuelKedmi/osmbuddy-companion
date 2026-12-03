@@ -117,7 +117,7 @@ public static class HoverSections
         new("price-trend", "Pricing", "Database price, median listing and median sale from the website, and the low, latest, and high from shops this companion has read."),
         new("active-shops", "Active shops", "Shops still listing the item. The card expands to the owner, place, and price."),
         new("mob-stats", "Monster", "Level, HP, EXP, attack, avoidability, and the other catalog stats for the hovered monster."),
-        new("mob-drops", "Possible drops", "Items that mob can drop, with quantity range and chance. Pin with Ctrl+Shift+Q to scroll a long list."),
+        new("mob-drops", "Possible drops", "Items that mob can drop, with quantity range and chance. Pin with Ctrl+Shift+X to scroll a long list."),
     ];
 
     public static HoverCardView? Compose(HoverRead read, Func<string, bool> enabled, Func<string, bool> expanded)
