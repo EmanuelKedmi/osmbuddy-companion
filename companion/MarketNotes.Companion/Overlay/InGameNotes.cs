@@ -380,6 +380,7 @@ public sealed class InGameNotes : IDisposable
     private void BindCard(string name)
     {
         var quote = _feed.Quote(name);
+        var ranges = GearRolls.For(name);
         var read = new HoverRead
         {
             ItemName = name,
@@ -389,7 +390,7 @@ public sealed class InGameNotes : IDisposable
             SalePrices = quote.Sales,
             MarketStatus = quote.Status,
             Shops = _market.ActiveShops(name),
-            Rolls = GearRolls.For(name),
+            Rolls = ranges.Count == 0 ? ranges : TooltipStats.Apply(ranges, ReadRolledStats()),
         };
         var view = HoverSections.Compose(read, _ui.IsEnabled, _ui.IsExpanded);
         if (view == null)
@@ -407,6 +408,30 @@ public sealed class InGameNotes : IDisposable
             if (_title != null) Present(_title);
         });
     }
+
+    /// <summary>
+    /// Read the rolled numbers off the client's tooltip body. Empty when OCR
+    /// is off or the tooltip pixels cannot be copied.
+    /// </summary>
+    private IReadOnlyDictionary<string, int> ReadRolledStats()
+    {
+        if (_share == null || _anchor is not { } anchor || !WindowsOcr.IsAvailable) return EmptyRolled;
+        if (!GameClientBounds.TryGet(_share, out var client)) return EmptyRolled;
+        var shot = HoverSample.Copy(_share, client, anchor.X, anchor.Y, anchor.Width, anchor.Height);
+        if (shot == null) return EmptyRolled;
+        var frame = shot.Value.Frame;
+        var ink = TooltipTitle.Ink(
+            frame.Bgra,
+            frame.Width,
+            frame.Height,
+            frame.Width * 4,
+            new PixelRect(0, 0, frame.Width, frame.Height),
+            _inkScale);
+        return TooltipStats.FromLines(WindowsOcr.ReadLines(ink.Bgra, ink.Width, ink.Height));
+    }
+
+    private static readonly IReadOnlyDictionary<string, int> EmptyRolled =
+        new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
 
     private bool CursorOnCard()
     {

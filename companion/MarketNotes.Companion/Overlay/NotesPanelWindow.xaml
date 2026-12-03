@@ -32,7 +32,7 @@
                         Style="{StaticResource OutlineButton}"
                         Click="Close_Click" />
             </Grid>
-            <TextBlock Text="Point at an item. The card appears once the item name is read, and prices follow. Closing this menu leaves the card on. Ctrl+Shift+M closes this."
+            <TextBlock Text="Point at an item. The card appears once the item name is read. STATS and Pricing show as separate blocks. Closing this menu leaves the card on. Ctrl+Shift+M closes this."
                        TextWrapping="Wrap"
                        Foreground="#6B5344"
                        Margin="0,0,0,8" />

@@ -4,10 +4,25 @@ using MarketNotes.Companion.Scanning;
 namespace MarketNotes.Companion.Overlay;
 
 /// <summary>
-/// One stat range on a piece of gear. Empty until a later reader fills it.
-/// The numbers sit in the same card as the price, beside the game tooltip.
+/// One stat range on a piece of gear. <see cref="Rolled"/> is the number on
+/// this copy when OCR read it off the client's tooltip; null when unknown.
 /// </summary>
-public readonly record struct GearRoll(string Stat, int Min, int Average, int Max);
+public readonly record struct GearRoll(string Stat, int Min, int Average, int Max, int? Rolled = null);
+
+/// <summary>
+/// One STATS table row: range, optional orange-needle roll, average, and the
+/// bold (+N)/(-N) gap versus average when the roll is known.
+/// </summary>
+public sealed class GearStatRow
+{
+    public required string Stat { get; init; }
+    public required string Range { get; init; }
+    public int Average { get; init; }
+    public int? Rolled { get; init; }
+    public string? Delta { get; init; }
+    /// <summary>0 is min, 1 is max. 0.5 when the roll is unknown.</summary>
+    public double Needle { get; init; }
+}
 
 public sealed class HoverLine
 {
@@ -22,6 +37,8 @@ public sealed class HoverSectionView
     public required IReadOnlyList<HoverLine> Lines { get; init; }
     /// <summary>0 is the low price, 1 is the high. Empty when there is nothing to plot.</summary>
     public IReadOnlyList<double> Trend { get; init; } = [];
+    /// <summary>Filled for the STATS section. Empty for pricing and shops.</summary>
+    public IReadOnlyList<GearStatRow> Stats { get; init; } = [];
     public bool CanExpand { get; init; }
     public bool Expanded { get; init; }
     public string ExpandLabel { get; init; } = "";
@@ -68,16 +85,16 @@ public static class HoverSections
 {
     public static IReadOnlyList<IHoverSection> All { get; } =
     [
+        new GearRollSection(),
         new PriceTrendSection(),
         new ActiveShopsSection(),
-        new GearRollSection(),
     ];
 
     public static IReadOnlyList<InGameOption> Options { get; } =
     [
-        new("price-trend", "Price trend", "Database price, median listing and median sale from the website, and the low, latest, and high from shops this companion has read."),
+        new("gear-rolls", "STATS", "Possible drop ranges, the roll on this copy, and how far each stat sits from average."),
+        new("price-trend", "Pricing", "Database price, median listing and median sale from the website, and the low, latest, and high from shops this companion has read."),
         new("active-shops", "Active shops", "Shops still listing the item. The card expands to the owner, place, and price."),
-        new("gear-rolls", "Gear rolls", "Min, average, and max of each stat on a dropped equip, beside the game tooltip."),
     ];
 
     public static HoverCardView? Compose(HoverRead read, Func<string, bool> enabled, Func<string, bool> expanded)
@@ -101,7 +118,7 @@ public static class HoverSections
 public sealed class PriceTrendSection : IHoverSection
 {
     public string Id => "price-trend";
-    public int Order => 10;
+    public int Order => 20;
 
     public HoverSectionView Build(HoverRead read, bool expanded)
     {
@@ -147,7 +164,7 @@ public sealed class PriceTrendSection : IHoverSection
         return new HoverSectionView
         {
             Id = Id,
-            Title = "Price trend",
+            Title = "Pricing",
             Lines = lines,
             Trend = spark,
         };
@@ -170,7 +187,7 @@ public sealed class PriceTrendSection : IHoverSection
 public sealed class ActiveShopsSection : IHoverSection
 {
     public string Id => "active-shops";
-    public int Order => 20;
+    public int Order => 30;
 
     public HoverSectionView Build(HoverRead read, bool expanded)
     {
@@ -217,24 +234,47 @@ public sealed class ActiveShopsSection : IHoverSection
 public sealed class GearRollSection : IHoverSection
 {
     public string Id => "gear-rolls";
-    public int Order => 30;
+    public int Order => 10;
 
     public HoverSectionView? Build(HoverRead read, bool expanded)
     {
         if (read.Rolls.Count == 0) return null;
-        var lines = read.Rolls
-            .Where(roll => !string.IsNullOrWhiteSpace(roll.Stat))
-            .Select(roll => new HoverLine
+        var rows = new List<GearStatRow>();
+        foreach (var roll in read.Rolls)
+        {
+            if (string.IsNullOrWhiteSpace(roll.Stat)) continue;
+            var span = roll.Max - roll.Min;
+            double needle;
+            string? delta = null;
+            if (roll.Rolled is int rolled)
             {
-                Text = $"{roll.Stat.Trim()} · min {roll.Min} · avg {roll.Average} · max {roll.Max}",
-            })
-            .ToList();
-        if (lines.Count == 0) return null;
+                needle = span <= 0 ? 0.5 : Math.Clamp((rolled - roll.Min) / (double)span, 0, 1);
+                var gap = rolled - roll.Average;
+                if (gap != 0) delta = $"({(gap > 0 ? "+" : "")}{gap})";
+            }
+            else
+            {
+                needle = span <= 0 ? 0.5 : Math.Clamp((roll.Average - roll.Min) / (double)span, 0, 1);
+            }
+
+            rows.Add(new GearStatRow
+            {
+                Stat = roll.Stat.Trim(),
+                Range = $"{roll.Min}~{roll.Max}",
+                Average = roll.Average,
+                Rolled = roll.Rolled,
+                Delta = delta,
+                Needle = needle,
+            });
+        }
+
+        if (rows.Count == 0) return null;
         return new HoverSectionView
         {
             Id = Id,
-            Title = "Rolls",
-            Lines = lines,
+            Title = "STATS",
+            Lines = [],
+            Stats = rows,
         };
     }
 }

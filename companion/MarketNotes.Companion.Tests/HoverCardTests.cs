@@ -134,7 +134,7 @@ public class HoverCardTests(ITestOutputHelper output)
     }
 
     [Fact]
-    public void Gear_rolls_render_beside_the_price_and_stay_quiet_without_a_range()
+    public void Gear_rolls_render_as_a_stats_table_ahead_of_pricing()
     {
         var bare = HoverSections.Compose(ReadWithShop(), _ => true, _ => false);
         Assert.DoesNotContain(bare!.Sections, section => section.Id == "gear-rolls");
@@ -142,15 +142,42 @@ public class HoverCardTests(ITestOutputHelper output)
         var read = ReadWithShop();
         read.Rolls =
         [
-            new GearRoll("STR", 3, 6, 9),
+            new GearRoll("STR", 3, 6, 9, Rolled: 8),
             new GearRoll("DEX", 1, 2, 4),
         ];
         var card = HoverSections.Compose(read, _ => true, _ => false);
-        Assert.Equal(["price-trend", "active-shops", "gear-rolls"], card!.Sections.Select(section => section.Id));
-        var rolls = card.Sections[^1];
-        Assert.Equal("Rolls", rolls.Title);
-        Assert.Equal("STR · min 3 · avg 6 · max 9", rolls.Lines[0].Text);
-        Assert.Equal("DEX · min 1 · avg 2 · max 4", rolls.Lines[1].Text);
+        Assert.Equal(["gear-rolls", "price-trend", "active-shops"], card!.Sections.Select(section => section.Id));
+        Assert.Equal("Pricing", Assert.Single(card.Sections, section => section.Id == "price-trend").Title);
+        var rolls = Assert.Single(card.Sections, section => section.Id == "gear-rolls");
+        Assert.Equal("STATS", rolls.Title);
+        Assert.Empty(rolls.Lines);
+        Assert.Equal(2, rolls.Stats.Count);
+        Assert.Equal("STR", rolls.Stats[0].Stat);
+        Assert.Equal("3~9", rolls.Stats[0].Range);
+        Assert.Equal(6, rolls.Stats[0].Average);
+        Assert.Equal(8, rolls.Stats[0].Rolled);
+        Assert.Equal("(+2)", rolls.Stats[0].Delta);
+        Assert.Equal(5 / 6d, rolls.Stats[0].Needle, 5);
+        Assert.Equal("DEX", rolls.Stats[1].Stat);
+        Assert.Equal("1~4", rolls.Stats[1].Range);
+        Assert.Null(rolls.Stats[1].Rolled);
+        Assert.Null(rolls.Stats[1].Delta);
+
+        var wand = GearRolls.For("Maple Shine Wand");
+        Assert.Contains(wand, roll => roll == new GearRoll("Magic Attack", 75, 80, 85));
+        var withRoll = TooltipStats.Apply(wand, new Dictionary<string, int> { ["Magic Attack"] = 78 });
+        var mad = Assert.Single(withRoll, roll => roll.Stat == "Magic Attack");
+        Assert.Equal(78, mad.Rolled);
+        var madRow = Assert.Single(HoverSections.Compose(new HoverRead
+        {
+            ItemName = "Maple Shine Wand",
+            Rolls = withRoll,
+        }, id => id == "gear-rolls", _ => false)!.Sections).Stats
+            .Single(row => row.Stat == "Magic Attack");
+        Assert.Equal("75~85", madRow.Range);
+        Assert.Equal(80, madRow.Average);
+        Assert.Equal("(-2)", madRow.Delta);
+        Assert.Equal(0.3, madRow.Needle, 5);
 
         var orientican = GearRolls.For("Blue Orientican");
         Assert.Contains(orientican, roll => roll == new GearRoll("STR", 0, 1, 2));
@@ -163,6 +190,29 @@ public class HoverCardTests(ITestOutputHelper output)
         Assert.Empty(GearRolls.For("Diamond Ore"));
         Assert.Equal(5, GearRolls.Span(85, 5));
         Assert.Equal(7, GearRolls.Span(65, 10));
+    }
+
+    [Fact]
+    public void Tooltip_stat_lines_become_rolled_numbers()
+    {
+        var rolled = TooltipStats.FromLines(
+        [
+            "Khanjar",
+            "REQ LEV : 80",
+            "CATEGORY : SHIELD",
+            "LUK : +1",
+            "WEAPON ATTACK : 8",
+            "WEAPON DEF : 2",
+            "MAGIC DEF : 1",
+            "Magic Attack +78",
+            "NUMBER OF UPGRADES AVAILABLE : 7",
+        ]);
+        Assert.Equal(1, rolled["LUK"]);
+        Assert.Equal(8, rolled["Weapon Attack"]);
+        Assert.Equal(2, rolled["Weapon Def"]);
+        Assert.Equal(1, rolled["Magic Def"]);
+        Assert.Equal(78, rolled["Magic Attack"]);
+        Assert.False(rolled.ContainsKey("HP"));
     }
 
     [Fact]
