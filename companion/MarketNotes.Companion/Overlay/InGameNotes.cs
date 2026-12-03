@@ -417,13 +417,13 @@ public sealed class InGameNotes : IDisposable
 
         _mobCandidates = ranked;
         _mobIndex = 0;
-        var top = ranked[0].Mob.Name;
+        var catalogName = ranked[0].Mob.Name;
         // Stable key = catalog name, so NameHold accepts on the next tick even
         // when the sprite under the crop keeps changing.
-        var hash = StringComparer.OrdinalIgnoreCase.GetHashCode(top);
+        var hash = StringComparer.OrdinalIgnoreCase.GetHashCode(catalogName);
         _titleHash = hash;
         _misses = 0;
-        ShowSettledMob(_names.Ready(hash, ++_sampleId, () => top));
+        ShowSettledMob(_names.Ready(hash, ++_sampleId, () => catalogName));
     }
 
     private void Miss()
