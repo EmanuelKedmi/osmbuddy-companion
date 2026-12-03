@@ -19,6 +19,8 @@ public sealed class MobInfo
     public int Mdd { get; init; }
     public bool Undead { get; init; }
     public bool Boss { get; init; }
+    /// <summary>Raw catalog <c>elem</c> string (e.g. H3, F2I3). Empty when absent.</summary>
+    public string Elem { get; init; } = "";
     public IReadOnlyList<int> Maps { get; init; } = [];
 }
 
@@ -58,7 +60,7 @@ public static class MobCatalog
         Ensure();
         return _mobs!
             .Where(mob => mob.Maps.Contains(mapId))
-            .OrderBy(mob => mob.Level)
+            .OrderByDescending(mob => mob.Level)
             .ThenBy(mob => mob.Name, StringComparer.OrdinalIgnoreCase)
             .ToList();
     }
@@ -132,6 +134,7 @@ public static class MobCatalog
             Mdd = Int(row, "mdd"),
             Undead = Flag(row, "undead"),
             Boss = Flag(row, "boss"),
+            Elem = Clean(row.TryGetProperty("elem", out var elemNode) ? elemNode.GetString() : null),
             Maps = maps,
         };
     }

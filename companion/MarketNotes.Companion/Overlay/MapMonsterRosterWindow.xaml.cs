@@ -8,6 +8,8 @@ namespace MarketNotes.Companion.Overlay;
 
 public partial class MapMonsterRosterWindow : Window
 {
+    private const double ArtSize = 120;
+
     private static readonly Brush BodyText = Freeze(new SolidColorBrush(Color.FromRgb(0x3F, 0x2E, 0x27)));
     private static readonly Brush MutedText = Freeze(new SolidColorBrush(Color.FromRgb(0x6B, 0x53, 0x44)));
     private static readonly Brush EmphasisText = Freeze(new SolidColorBrush(Color.FromRgb(0x5C, 0x24, 0x1C)));
@@ -16,6 +18,7 @@ public partial class MapMonsterRosterWindow : Window
     private static readonly Brush HeaderFill = Freeze(new SolidColorBrush(Color.FromRgb(0x2B, 0x24, 0x22)));
     private static readonly Brush HeaderText = Freeze(new SolidColorBrush(Color.FromRgb(0xF4, 0xEB, 0xDE)));
     private static readonly Brush ArtMatte = Freeze(new SolidColorBrush(Color.FromRgb(0xE8, 0xDF, 0xCF)));
+    private static readonly Brush LevelFill = Freeze(new SolidColorBrush(Color.FromRgb(0x9E, 0x34, 0x2C)));
 
     public event Action? CloseRequested;
 
@@ -49,7 +52,7 @@ public partial class MapMonsterRosterWindow : Window
         MapTitle.Text = mapId is int id ? $"{label} · {id}" : label;
         HintText.Text = mobs.Count == 0
             ? "No catalog monsters list this map on their maps[] yet."
-            : $"{mobs.Count} monster{(mobs.Count == 1 ? "" : "s")} · Ctrl+Shift+X closes.";
+            : $"{mobs.Count} monster{(mobs.Count == 1 ? "" : "s")} · high level first · Ctrl+Shift+X closes.";
 
         RosterHost.Children.Clear();
         if (mobs.Count == 0)
@@ -82,17 +85,10 @@ public partial class MapMonsterRosterWindow : Window
         DockPanel.SetDock(art, Dock.Left);
         root.Children.Add(art);
 
-        var body = new StackPanel { Margin = new Thickness(12, 0, 0, 0) };
-        body.Children.Add(new TextBlock
-        {
-            Text = mob.Name,
-            FontFamily = new FontFamily("Georgia"),
-            FontSize = 15,
-            Foreground = EmphasisText,
-            TextWrapping = TextWrapping.Wrap,
-        });
-        body.Children.Add(StatLine(mob));
-        body.Children.Add(Flags(mob));
+        var body = new StackPanel { Margin = new Thickness(14, 0, 0, 0) };
+        body.Children.Add(TitleRow(mob));
+        body.Children.Add(StatsBlock(mob));
+        body.Children.Add(TraitsBlock(mob));
         body.Children.Add(DropsBlock(mob));
         root.Children.Add(body);
 
@@ -102,20 +98,52 @@ public partial class MapMonsterRosterWindow : Window
             BorderBrush = CardLine,
             BorderThickness = new Thickness(1),
             CornerRadius = new CornerRadius(8),
-            Padding = new Thickness(10),
-            Margin = new Thickness(0, 0, 0, 10),
+            Padding = new Thickness(12),
+            Margin = new Thickness(0, 0, 0, 12),
             Child = root,
         };
+    }
+
+    private static UIElement TitleRow(MobInfo mob)
+    {
+        var row = new DockPanel { LastChildFill = true };
+        var level = new Border
+        {
+            Background = LevelFill,
+            CornerRadius = new CornerRadius(4),
+            Padding = new Thickness(8, 3, 8, 3),
+            Margin = new Thickness(0, 0, 10, 0),
+            VerticalAlignment = VerticalAlignment.Top,
+            Child = new TextBlock
+            {
+                Text = $"Lv {mob.Level}",
+                FontSize = 12,
+                FontWeight = FontWeights.SemiBold,
+                Foreground = HeaderText,
+            },
+        };
+        DockPanel.SetDock(level, Dock.Left);
+        row.Children.Add(level);
+        row.Children.Add(new TextBlock
+        {
+            Text = mob.Name,
+            FontFamily = new FontFamily("Georgia"),
+            FontSize = 17,
+            Foreground = EmphasisText,
+            TextWrapping = TextWrapping.Wrap,
+            VerticalAlignment = VerticalAlignment.Center,
+        });
+        return row;
     }
 
     private static UIElement Art(int mobId)
     {
         var frame = new Border
         {
-            Width = 72,
-            Height = 72,
+            Width = ArtSize,
+            Height = ArtSize,
             Background = ArtMatte,
-            CornerRadius = new CornerRadius(6),
+            CornerRadius = new CornerRadius(8),
             ClipToBounds = true,
             VerticalAlignment = VerticalAlignment.Top,
         };
@@ -127,14 +155,15 @@ public partial class MapMonsterRosterWindow : Window
                 Stretch = Stretch.Uniform,
                 HorizontalAlignment = HorizontalAlignment.Center,
                 VerticalAlignment = VerticalAlignment.Center,
-                MaxWidth = 68,
-                MaxHeight = 68,
+                MaxWidth = ArtSize - 8,
+                MaxHeight = ArtSize - 8,
             };
             var bitmap = new BitmapImage();
             bitmap.BeginInit();
             bitmap.UriSource = MobCatalog.ArtUri(mobId);
             bitmap.CacheOption = BitmapCacheOption.OnLoad;
             bitmap.CreateOptions = BitmapCreateOptions.IgnoreImageCache;
+            bitmap.DecodePixelWidth = (int)(ArtSize * 2);
             bitmap.EndInit();
             image.Source = bitmap;
             frame.Child = image;
@@ -147,48 +176,88 @@ public partial class MapMonsterRosterWindow : Window
                 HorizontalAlignment = HorizontalAlignment.Center,
                 VerticalAlignment = VerticalAlignment.Center,
                 Foreground = MutedText,
-                FontSize = 18,
+                FontSize = 22,
             };
         }
 
         return frame;
     }
 
-    private static UIElement StatLine(MobInfo mob)
+    private static UIElement StatsBlock(MobInfo mob)
     {
         var culture = CultureInfo.InvariantCulture;
-        var text =
-            $"Lv {mob.Level} · HP {mob.Hp.ToString("N0", culture)} · EXP {mob.Exp.ToString("N0", culture)} · " +
-            $"ATT {mob.Pad}/{mob.Mad} · Avoid {mob.Eva} · Acc {mob.Acc} · Def {mob.Pdd}/{mob.Mdd}";
-        return new TextBlock
-        {
-            Text = text,
-            TextWrapping = TextWrapping.Wrap,
-            Foreground = BodyText,
-            FontSize = 12,
-            Margin = new Thickness(0, 4, 0, 0),
-        };
+        var stack = new StackPanel { Margin = new Thickness(0, 8, 0, 0) };
+        stack.Children.Add(StatPrimary($"HP {mob.Hp.ToString("N0", culture)}", $"EXP {mob.Exp.ToString("N0", culture)}"));
+        stack.Children.Add(StatSecondary(
+            $"Weapon ATT {mob.Pad.ToString("N0", culture)}",
+            $"Magic ATT {mob.Mad.ToString("N0", culture)}"));
+        stack.Children.Add(StatSecondary(
+            $"Weapon Def {mob.Pdd.ToString("N0", culture)}",
+            $"Magic Def {mob.Mdd.ToString("N0", culture)}"));
+        stack.Children.Add(StatSecondary(
+            $"Accuracy {mob.Acc.ToString("N0", culture)}",
+            $"Avoidability {mob.Eva.ToString("N0", culture)}"));
+        return stack;
     }
 
-    private static UIElement Flags(MobInfo mob)
+    private static UIElement StatPrimary(string left, string right) =>
+        StatLine(left, right, EmphasisText, FontWeights.SemiBold, 13, 2);
+
+    private static UIElement StatSecondary(string left, string right) =>
+        StatLine(left, right, BodyText, FontWeights.Normal, 12, 1);
+
+    private static UIElement StatLine(
+        string left,
+        string right,
+        Brush brush,
+        FontWeight weight,
+        double size,
+        double top)
     {
-        if (!mob.Boss && !mob.Undead) return new UIElement();
-        var bits = new List<string>();
-        if (mob.Boss) bits.Add("Boss");
-        if (mob.Undead) bits.Add("Undead");
+        var grid = new Grid { Margin = new Thickness(0, top, 0, 0) };
+        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        var leftBlock = new TextBlock
+        {
+            Text = left,
+            Foreground = brush,
+            FontWeight = weight,
+            FontSize = size,
+            TextWrapping = TextWrapping.Wrap,
+        };
+        var rightBlock = new TextBlock
+        {
+            Text = right,
+            Foreground = brush,
+            FontWeight = weight,
+            FontSize = size,
+            TextWrapping = TextWrapping.Wrap,
+        };
+        Grid.SetColumn(leftBlock, 0);
+        Grid.SetColumn(rightBlock, 1);
+        grid.Children.Add(leftBlock);
+        grid.Children.Add(rightBlock);
+        return grid;
+    }
+
+    private static UIElement TraitsBlock(MobInfo mob)
+    {
+        var traits = MobTraits.Lines(mob);
+        if (traits.Count == 0) return new UIElement();
         return new TextBlock
         {
-            Text = string.Join(" · ", bits),
+            Text = string.Join(" · ", traits),
             FontWeight = FontWeights.SemiBold,
             Foreground = EmphasisText,
-            Margin = new Thickness(0, 2, 0, 0),
-            FontSize = 11,
+            Margin = new Thickness(0, 8, 0, 0),
+            FontSize = 12,
+            TextWrapping = TextWrapping.Wrap,
         };
     }
 
     private static UIElement DropsBlock(MobInfo mob)
     {
-        var stack = new StackPanel { Margin = new Thickness(0, 8, 0, 0) };
+        var stack = new StackPanel { Margin = new Thickness(0, 10, 0, 0) };
         stack.Children.Add(new Border
         {
             Background = HeaderFill,
@@ -218,7 +287,7 @@ public partial class MapMonsterRosterWindow : Window
         }
 
         var list = new StackPanel { Margin = new Thickness(0, 4, 0, 0) };
-        var limit = Math.Min(drops.Count, 24);
+        var limit = Math.Min(drops.Count, 28);
         for (var i = 0; i < limit; i++)
         {
             list.Children.Add(new TextBlock
