@@ -324,6 +324,8 @@ public class HoverCardTests(ITestOutputHelper output)
         Assert.Equal("Maple Shine Wand", TooltipName.FromLines(["__M@Dle S"]));
         Assert.Equal("Golden Crow", TooltipName.FromLines(["GoIden Crow"]));
         Assert.Equal("Golden Crow", TooltipName.FromLines(["Golden Crow"]));
+        Assert.Equal("Golden Crow", TooltipName.FromLines(["Crow"]));
+        Assert.Equal("Golden Crow", TooltipName.FromLines(["Cr0w"]));
         Assert.False(TooltipName.LooksLike("Maole f", "Khan"));
         Assert.False(TooltipName.LooksLike("__M@Dle S", "Khanjar"));
         // Short / distant recover stays raw (NameHold will not instant-trust it).

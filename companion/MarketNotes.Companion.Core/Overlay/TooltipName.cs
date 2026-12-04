@@ -107,12 +107,21 @@ public static partial class TooltipName
     private static bool LooksLikeGoldenCrow(string soft, string line)
     {
         if (soft.Contains("goldencrow", StringComparison.Ordinal)) return true;
-        if (EditDistance(soft, "goldencrow") <= 2 && soft.Length >= 8) return true;
-        var hasGolden = soft.Contains("golden", StringComparison.Ordinal)
-            || EditDistance(soft.Length >= 6 ? soft[..6] : soft, "golden") <= 1;
+        if (EditDistance(soft, "goldencrow") <= 3 && soft.Length >= 8) return true;
+
         var hasCrow = soft.Contains("crow", StringComparison.Ordinal)
-            || Regex.IsMatch(line, @"\bcrow\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
-        return hasGolden && hasCrow;
+            || Regex.IsMatch(line, @"cr[o0]w", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+        if (!hasCrow) return false;
+
+        var hasGolden = soft.Contains("golden", StringComparison.Ordinal)
+            || soft.Contains("goiden", StringComparison.Ordinal)
+            || soft.Contains("colden", StringComparison.Ordinal)
+            || soft.Contains("goldn", StringComparison.Ordinal)
+            || Regex.IsMatch(line, @"go[l1I]den|g[o0]ld", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+        if (hasGolden) return true;
+
+        // Hunt often gets only "Crow" / "Cr0w" from the title band.
+        return soft is "crow" or "cr0w" || soft.EndsWith("crow", StringComparison.Ordinal) && soft.Length <= 8;
     }
 
     private static string SoftLetters(string value)

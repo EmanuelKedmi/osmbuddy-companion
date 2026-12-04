@@ -340,12 +340,16 @@ public sealed class InGameNotes : IDisposable
         var localY = cursorY - shot.Value.OriginY;
         var probe = ItemTooltipFinder.Probe(frame.Bgra, frame.Width, frame.Height, stride, localX, localY);
         ItemTooltipFinder.Hit found;
+        string? huntRaw = null;
+        string? huntName = null;
+        var fromHunt = false;
         if (probe.Hit is { } hit)
         {
             found = hit;
         }
-        else if (TryOcrHuntTip(frame.Bgra, frame.Width, frame.Height, stride, localX, localY, out found, out var huntRaw, out var huntName))
+        else if (TryOcrHuntTip(frame.Bgra, frame.Width, frame.Height, stride, localX, localY, out found, out huntRaw, out huntName))
         {
+            fromHunt = true;
             probe = new ItemTooltipFinder.ProbeResult(found, "ocr-hunt", probe.PaleRuns, probe.Icons, probe.Boxed, huntName ?? "-");
             TraceHover(new NotesHoverTrace
             {
@@ -379,7 +383,15 @@ public sealed class InGameNotes : IDisposable
         var titleRect = found.Title;
         var tipBounds = found.Bounds;
         var scale = _inkScale;
-        string? ocrRaw = null;
+        string? ocrRaw = huntRaw;
+        // ocr-hunt already has the catalog name — do not re-OCR a synthetic
+        // title strip (live 105c03e: Wand stuck on ocr-pending / Reading…).
+        if (fromHunt && !string.IsNullOrWhiteSpace(huntName))
+        {
+            ShowSettled(_names.Ready(hash, ++_sampleId, () => huntName), probe, found, huntRaw);
+            return;
+        }
+
         ShowSettled(_names.Ready(hash, ++_sampleId, () =>
         {
             var read = ReadTooltipName(frame.Bgra, frame.Width, frame.Height, stride, titleRect, tipBounds, scale, out ocrRaw);
@@ -388,8 +400,8 @@ public sealed class InGameNotes : IDisposable
     }
 
     /// <summary>
-    /// When pale/navy Find misses (Golden Crow live), OCR a band beside the
-    /// cursor for an equip title and synthesize a tip rect so BindCard can run.
+    /// When pale/navy Find misses, OCR several bands around the cursor for an
+    /// equip title and synthesize a tip rect so BindCard can run immediately.
     /// </summary>
     private static bool TryOcrHuntTip(
         byte[] bgra,
@@ -407,26 +419,56 @@ public sealed class InGameNotes : IDisposable
         name = null;
         if (!WindowsOcr.IsAvailable) return false;
 
-        // Tip usually opens to the right / above the inventory slot.
-        var band = new PixelRect(
-            Math.Clamp(cursorX + 8, 0, Math.Max(0, width - 200)),
-            Math.Clamp(cursorY - 220, 0, Math.Max(0, height - 80)),
-            Math.Min(280, width - Math.Clamp(cursorX + 8, 0, width)),
-            Math.Min(260, height - Math.Clamp(cursorY - 220, 0, height)));
-        if (band.Width < 80 || band.Height < 40) return false;
+        foreach (var band in HuntBands(width, height, cursorX, cursorY))
+        {
+            if (band.Width < 80 || band.Height < 40) continue;
+            foreach (var scale in (ReadOnlySpan<int>)[1, 2])
+            {
+                foreach (var loose in (ReadOnlySpan<bool>)[false, true])
+                {
+                    var ink = loose
+                        ? TooltipTitle.InkLoose(bgra, width, height, stride, band, scale)
+                        : TooltipTitle.Ink(bgra, width, height, stride, band, scale);
+                    var lines = WindowsOcr.ReadLines(ink.Bgra, ink.Width, ink.Height);
+                    var joined = string.Join("|", lines);
+                    var resolved = TooltipName.FromLines(lines);
+                    if (string.IsNullOrWhiteSpace(resolved)) continue;
+                    if (!PriceCatalog.TryExact(resolved, out _) && GearRolls.For(resolved).Count == 0) continue;
 
-        var ink = TooltipTitle.Ink(bgra, width, height, stride, band, 1);
-        var lines = WindowsOcr.ReadLines(ink.Bgra, ink.Width, ink.Height);
-        raw = string.Join("|", lines);
-        name = TooltipName.FromLines(lines);
-        if (string.IsNullOrWhiteSpace(name)) return false;
-        if (!PriceCatalog.TryExact(name, out _) && GearRolls.For(name).Count == 0) return false;
+                    raw = joined;
+                    name = resolved;
+                    var title = new PixelRect(
+                        band.X + 4,
+                        band.Y + 4,
+                        Math.Max(8, band.Width - 8),
+                        Math.Min(72, Math.Max(32, band.Height / 3)));
+                    var icon = new PixelRect(band.X + 8, band.Y + Math.Min(40, band.Height / 4), 48, 48);
+                    found = new ItemTooltipFinder.Hit(band, title, icon);
+                    return true;
+                }
+            }
+        }
 
-        var bounds = band;
-        var title = new PixelRect(band.X + 4, band.Y + 4, Math.Max(8, band.Width - 8), Math.Min(40, band.Height / 3));
-        var icon = new PixelRect(band.X + 8, band.Y + 36, 48, 48);
-        found = new ItemTooltipFinder.Hit(bounds, title, icon);
-        return true;
+        return false;
+    }
+
+    private static IEnumerable<PixelRect> HuntBands(int width, int height, int cursorX, int cursorY)
+    {
+        // Inventory tip may open right, left, or mostly above the slot.
+        yield return Band(width, height, cursorX + 8, cursorY - 220, 300, 280);
+        yield return Band(width, height, cursorX - 300, cursorY - 220, 300, 280);
+        yield return Band(width, height, cursorX - 160, cursorY - 320, 320, 300);
+        yield return Band(width, height, cursorX - 40, cursorY - 120, 240, 200);
+        yield return Band(width, height, cursorX - 200, cursorY - 80, 400, 220);
+    }
+
+    private static PixelRect Band(int width, int height, int x, int y, int w, int h)
+    {
+        var x0 = Math.Clamp(x, 0, Math.Max(0, width - 1));
+        var y0 = Math.Clamp(y, 0, Math.Max(0, height - 1));
+        var bw = Math.Min(w, width - x0);
+        var bh = Math.Min(h, height - y0);
+        return new PixelRect(x0, y0, Math.Max(0, bw), Math.Max(0, bh));
     }
 
     /// <summary>
