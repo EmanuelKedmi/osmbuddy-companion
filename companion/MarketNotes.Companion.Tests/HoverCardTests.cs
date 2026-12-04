@@ -157,11 +157,12 @@ public class HoverCardTests(ITestOutputHelper output)
         Assert.Equal(6, rolls.Stats[0].Average);
         Assert.Equal(8, rolls.Stats[0].Rolled);
         Assert.Equal("(+2)", rolls.Stats[0].Delta);
-        Assert.Equal(5 / 6d, rolls.Stats[0].Needle, 5);
+        Assert.Equal(5 / 6d, rolls.Stats[0].Needle!.Value, 5);
         Assert.Equal("DEX", rolls.Stats[1].Stat);
         Assert.Equal("1~4", rolls.Stats[1].Range);
         Assert.Null(rolls.Stats[1].Rolled);
         Assert.Null(rolls.Stats[1].Delta);
+        Assert.Null(rolls.Stats[1].Needle);
 
         var wand = GearRolls.For("Maple Shine Wand");
         Assert.Contains(wand, roll => roll == new GearRoll("Magic Attack", 75, 80, 85));
@@ -177,7 +178,7 @@ public class HoverCardTests(ITestOutputHelper output)
         Assert.Equal("75~85", madRow.Range);
         Assert.Equal(80, madRow.Average);
         Assert.Equal("(-2)", madRow.Delta);
-        Assert.Equal(0.3, madRow.Needle, 5);
+        Assert.Equal(0.3, madRow.Needle!.Value, 5);
 
         var orientican = GearRolls.For("Blue Orientican");
         Assert.Contains(orientican, roll => roll == new GearRoll("STR", 0, 1, 2));
@@ -480,6 +481,12 @@ public class HoverCardTests(ITestOutputHelper output)
             Assert.NotNull(card);
             Assert.Contains(card!.Sections, section => section.Id == "gear-rolls");
             Assert.Contains(card.Sections, section => section.Id == "price-trend");
+            var stats = Assert.Single(card.Sections, section => section.Id == "gear-rolls");
+            Assert.All(stats.Stats, row =>
+            {
+                Assert.Null(row.Rolled);
+                Assert.Null(row.Needle);
+            });
             var pricing = Assert.Single(card.Sections, section => section.Id == "price-trend");
             Assert.Contains(
                 pricing.Lines,

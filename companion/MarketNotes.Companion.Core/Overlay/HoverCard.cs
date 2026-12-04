@@ -20,8 +20,8 @@ public sealed class GearStatRow
     public int Average { get; init; }
     public int? Rolled { get; init; }
     public string? Delta { get; init; }
-    /// <summary>0 is min, 1 is max. 0.5 when the roll is unknown.</summary>
-    public double Needle { get; init; }
+    /// <summary>0 is min, 1 is max. Null when the roll is unknown — never force the midpoint.</summary>
+    public double? Needle { get; init; }
 }
 
 public sealed class HoverLine
@@ -249,17 +249,13 @@ public sealed class GearRollSection : IHoverSection
         {
             if (string.IsNullOrWhiteSpace(roll.Stat)) continue;
             var span = roll.Max - roll.Min;
-            double needle;
+            double? needle = null;
             string? delta = null;
             if (roll.Rolled is int rolled)
             {
                 needle = span <= 0 ? 0.5 : Math.Clamp((rolled - roll.Min) / (double)span, 0, 1);
                 var gap = rolled - roll.Average;
                 if (gap != 0) delta = $"({(gap > 0 ? "+" : "")}{gap})";
-            }
-            else
-            {
-                needle = span <= 0 ? 0.5 : Math.Clamp((roll.Average - roll.Min) / (double)span, 0, 1);
             }
 
             rows.Add(new GearStatRow

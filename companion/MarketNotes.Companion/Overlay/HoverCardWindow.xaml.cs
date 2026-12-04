@@ -209,7 +209,7 @@ public partial class HoverCardWindow : Window
         return panel;
     }
 
-    private static UIElement NeedleBar(double needle, int? rolled)
+    private static UIElement NeedleBar(double? needle, int? rolled)
     {
         const double width = 88;
         const double height = 12;
@@ -240,17 +240,22 @@ public partial class HoverCardWindow : Window
             StrokeThickness = 1,
             Opacity = 0.45,
         });
-        var x = 3 + (width - 6) * Math.Clamp(needle, 0, 1);
-        canvas.Children.Add(new Rectangle
+        // Orange needle only when OCR read a real roll — never park it at mid/average.
+        if (needle is double position)
         {
-            Width = 3,
-            Height = height - 2,
-            Fill = NeedleFill,
-            RadiusX = 1,
-            RadiusY = 1,
-        });
-        Canvas.SetLeft(canvas.Children[^1], x - 1.5);
-        Canvas.SetTop(canvas.Children[^1], 1);
+            var x = 3 + (width - 6) * Math.Clamp(position, 0, 1);
+            canvas.Children.Add(new Rectangle
+            {
+                Width = 3,
+                Height = height - 2,
+                Fill = NeedleFill,
+                RadiusX = 1,
+                RadiusY = 1,
+            });
+            Canvas.SetLeft(canvas.Children[^1], x - 1.5);
+            Canvas.SetTop(canvas.Children[^1], 1);
+        }
+
         return canvas;
     }
 
