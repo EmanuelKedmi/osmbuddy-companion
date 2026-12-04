@@ -18,6 +18,8 @@ public static partial class TooltipName
             var line = Upgrades().Replace(raw.Trim(), "");
             if (line.Length < 2 || line.StartsWith('(')) continue;
             if (StatLine().IsMatch(line)) continue;
+            // Live 82192bb: pale-loose bound battle HUD ("Mob:", "Exp:", "Mobi").
+            if (IsBattleChrome(line)) continue;
             if (PriceCatalog.TryExact(line, out var exact) && exact.Length > 0) return exact;
             if (TryEquipOcrHint(line, out var hinted)) return hinted;
             if (PriceCatalog.TryRecover(line, out var canonical)
@@ -27,11 +29,39 @@ public static partial class TooltipName
                 return canonical;
             }
 
-            // Keep raw OCR — do not force a distant catalog name.
+            // Keep raw OCR only when it is not battle chrome — Bind still gates.
+            if (IsBattleChrome(line)) continue;
             return line;
         }
 
         return null;
+    }
+
+    /// <summary>
+    /// Battle Analysis / kill feed chrome — not an item tooltip title.
+    /// </summary>
+    public static bool IsBattleChrome(string? line)
+    {
+        if (string.IsNullOrWhiteSpace(line)) return false;
+        var trimmed = line.Trim();
+        if (BattleChrome().IsMatch(trimmed)) return true;
+        var soft = SoftLetters(trimmed);
+        return soft is "mob" or "mobi" or "mobs"
+            or "exp" or "expt" or "experience"
+            or "meso" or "mesos" or "mesot"
+            or "dmg" or "damage"
+            or "elapsed" or "battle" or "battleanalysis";
+    }
+
+    /// <summary>
+    /// Notes card binds only for catalog items or equips with roll ranges —
+    /// never Pricing-only for HUD garbage like “Mobi”.
+    /// </summary>
+    public static bool CanBindItem(string? name)
+    {
+        if (string.IsNullOrWhiteSpace(name) || IsBattleChrome(name)) return false;
+        if (PriceCatalog.TryExact(name, out _)) return true;
+        return GearRolls.For(name).Count > 0;
     }
 
     /// <summary>
@@ -181,4 +211,9 @@ public static partial class TooltipName
 
     [GeneratedRegex(@"\s*\(\+\d+\)\s*$", RegexOptions.CultureInvariant)]
     private static partial Regex Upgrades();
+
+    [GeneratedRegex(
+        @"^(?:Mob[il]?s?|Exp(?:t|erience)?|Mesot?s?|Dmg|Damage|Elapsed|Battle(?:\s*Analysis)?)\b",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex BattleChrome();
 }

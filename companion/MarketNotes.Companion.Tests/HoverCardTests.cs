@@ -336,6 +336,17 @@ public class HoverCardTests(ITestOutputHelper output)
         Assert.False(TooltipName.LooksLike("__M@Dle S", "Khanjar"));
         // Short / distant recover stays raw (NameHold will not instant-trust it).
         Assert.Equal("Khan", TooltipName.FromLines(["Khan"]));
+
+        // Live 82192bb: battle HUD must not become an item title.
+        Assert.Null(TooltipName.FromLines(["Mob:", "Exp:", "Meso:"]));
+        Assert.Null(TooltipName.FromLines(["Mobi", "Expt"]));
+        Assert.True(TooltipName.IsBattleChrome("Mob: 263 (5/m)"));
+        Assert.True(TooltipName.IsBattleChrome("Meso"));
+        Assert.False(TooltipName.CanBindItem("Mobi"));
+        Assert.False(TooltipName.CanBindItem("Exp:"));
+        Assert.True(TooltipName.CanBindItem("Maple Shine Wand"));
+        Assert.True(TooltipName.CanBindItem("Golden Crow"));
+        Assert.Equal("Maple Shine Wand", TooltipName.FromLines(["Mob:", "Maole Shine Wand"]));
     }
 
     [Fact]

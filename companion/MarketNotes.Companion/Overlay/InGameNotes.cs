@@ -347,8 +347,50 @@ public sealed class InGameNotes : IDisposable
         if (probe.Hit is { } hit)
         {
             found = hit;
+            // pale-loose often latches battle HUD; peek title and fall through to hunt.
+            if (string.Equals(probe.Method, "pale-loose", StringComparison.Ordinal)
+                || string.Equals(probe.Method, "navy-chrome", StringComparison.Ordinal))
+            {
+                var peek = ReadTooltipName(
+                    frame.Bgra, frame.Width, frame.Height, stride, found.Title, found.Bounds,
+                    found.Icon.Width < 96 ? 2 : 1, out var peekRaw);
+                if (!TooltipName.CanBindItem(peek)
+                    || TooltipName.IsBattleChrome(peek)
+                    || LinesLookLikeBattle(peekRaw))
+                {
+                    TraceHover(new NotesHoverTrace
+                    {
+                        Stage = "reject-hud",
+                        Find = probe.Method,
+                        Tip = $"{found.Bounds.Width}x{found.Bounds.Height}",
+                        OcrRaw = peekRaw,
+                        OcrName = peek,
+                        Note = "battle chrome / non-item — try ocr-hunt",
+                    });
+                    if (TryOcrHuntTip(frame.Bgra, frame.Width, frame.Height, stride, localX, localY, out found, out huntRaw, out huntName)
+                        && TooltipName.CanBindItem(huntName))
+                    {
+                        fromHunt = true;
+                        probe = new ItemTooltipFinder.ProbeResult(found, "ocr-hunt", probe.PaleRuns, probe.Icons, probe.Boxed, huntName ?? "-");
+                        TraceHover(new NotesHoverTrace
+                        {
+                            Stage = "ocr-hunt",
+                            Find = "ocr-hunt",
+                            Tip = $"{found.Bounds.Width}x{found.Bounds.Height}",
+                            OcrRaw = huntRaw,
+                            OcrName = huntName,
+                        });
+                    }
+                    else
+                    {
+                        Miss();
+                        return;
+                    }
+                }
+            }
         }
-        else if (TryOcrHuntTip(frame.Bgra, frame.Width, frame.Height, stride, localX, localY, out found, out huntRaw, out huntName))
+        else if (TryOcrHuntTip(frame.Bgra, frame.Width, frame.Height, stride, localX, localY, out found, out huntRaw, out huntName)
+                 && TooltipName.CanBindItem(huntName))
         {
             fromHunt = true;
             probe = new ItemTooltipFinder.ProbeResult(found, "ocr-hunt", probe.PaleRuns, probe.Icons, probe.Boxed, huntName ?? "-");
@@ -398,6 +440,18 @@ public sealed class InGameNotes : IDisposable
             var read = ReadTooltipName(frame.Bgra, frame.Width, frame.Height, stride, titleRect, tipBounds, scale, out ocrRaw);
             return read;
         }), probe, found, ocrRaw);
+    }
+
+    private static bool LinesLookLikeBattle(string? raw)
+    {
+        if (string.IsNullOrWhiteSpace(raw)) return false;
+        var hits = 0;
+        foreach (var part in raw.Split('|', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+        {
+            if (TooltipName.IsBattleChrome(part)) hits++;
+        }
+
+        return hits >= 1;
     }
 
     /// <summary>
@@ -599,6 +653,22 @@ public sealed class InGameNotes : IDisposable
             return;
         }
 
+        if (!TooltipName.CanBindItem(name) || TooltipName.IsBattleChrome(name) || LinesLookLikeBattle(ocrRaw))
+        {
+            _title = null;
+            Conceal();
+            TraceHover(new NotesHoverTrace
+            {
+                Stage = "reject-non-item",
+                Find = probe?.Method,
+                Tip = hit is { } h ? $"{h.Bounds.X},{h.Bounds.Y} {h.Bounds.Width}x{h.Bounds.Height}" : null,
+                OcrRaw = ocrRaw,
+                OcrName = name,
+                Note = "no catalog/equip bind (skip Pricing-only HUD)",
+            });
+            return;
+        }
+
         _title = name;
         if (probe != null)
         {
@@ -700,6 +770,18 @@ public sealed class InGameNotes : IDisposable
 
     private void BindCard(string name)
     {
+        if (!TooltipName.CanBindItem(name))
+        {
+            TraceHover(new NotesHoverTrace
+            {
+                Stage = "bind-skip",
+                OcrName = name,
+                Note = "non-catalog / battle chrome",
+            });
+            Conceal();
+            return;
+        }
+
         IReadOnlyList<GearRoll> ranges;
         try
         {
