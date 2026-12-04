@@ -320,7 +320,13 @@ public sealed class InGameNotes : IDisposable
             }
         }
 
-        var shot = HoverSample.Copy(_share, client, cursorX - 620, cursorY - 700, 1240, 1220);
+        // Tall inventory tips put the pale icon well above the cursor — the
+        // sample and Find window must cover SearchUp or Crow/Wand miss entirely.
+        var sampleX = cursorX - ItemTooltipFinder.SearchSide;
+        var sampleY = cursorY - ItemTooltipFinder.SearchUp;
+        var sampleW = ItemTooltipFinder.SearchSide * 2;
+        var sampleH = ItemTooltipFinder.SearchUp + ItemTooltipFinder.SearchDown;
+        var shot = HoverSample.Copy(_share, client, sampleX, sampleY, sampleW, sampleH);
         if (shot == null)
         {
             Miss();
@@ -345,13 +351,38 @@ public sealed class InGameNotes : IDisposable
         var hash = TooltipTitle.Hash(frame.Bgra, frame.Width, frame.Height, stride, found.Value.Title);
         _titleHash = hash;
         var titleRect = found.Value.Title;
+        var tipBounds = found.Value.Bounds;
         var scale = _inkScale;
-        ShowSettled(_names.Ready(hash, ++_sampleId, () =>
-        {
-            if (!WindowsOcr.IsAvailable) return null;
-            var ink = TooltipTitle.Ink(frame.Bgra, frame.Width, frame.Height, stride, titleRect, scale);
-            return TooltipName.FromLines(WindowsOcr.ReadLines(ink.Bgra, ink.Width, ink.Height));
-        }));
+        ShowSettled(_names.Ready(hash, ++_sampleId, () => ReadTooltipName(frame.Bgra, frame.Width, frame.Height, stride, titleRect, tipBounds, scale)));
+    }
+
+    /// <summary>
+    /// Title-band OCR first; if that is empty (tight band / tall tip layout),
+    /// fall back to the top strip of the tip so Golden Crow / Maple Shine Wand
+    /// still settle a catalog name.
+    /// </summary>
+    private static string? ReadTooltipName(
+        byte[] bgra,
+        int width,
+        int height,
+        int stride,
+        PixelRect title,
+        PixelRect tip,
+        int scale)
+    {
+        if (!WindowsOcr.IsAvailable) return null;
+        var ink = TooltipTitle.Ink(bgra, width, height, stride, title, scale);
+        var name = TooltipName.FromLines(WindowsOcr.ReadLines(ink.Bgra, ink.Width, ink.Height));
+        if (!string.IsNullOrWhiteSpace(name)) return name;
+
+        var bandHeight = Math.Clamp(Math.Max(title.Height + 28, tip.Height / 4), 32, Math.Max(32, tip.Height));
+        var band = new PixelRect(
+            tip.X + 2,
+            tip.Y + 2,
+            Math.Max(8, tip.Width - 4),
+            Math.Min(bandHeight, Math.Max(8, tip.Height - 4)));
+        var wide = TooltipTitle.Ink(bgra, width, height, stride, band, Math.Min(scale, 2));
+        return TooltipName.FromLines(WindowsOcr.ReadLines(wide.Bgra, wide.Width, wide.Height));
     }
 
     private void Miss()
@@ -452,55 +483,77 @@ public sealed class InGameNotes : IDisposable
 
     private void BindCard(string name)
     {
+        IReadOnlyList<GearRoll> ranges;
         try
         {
-            var ranges = GearRolls.For(name);
-            // Open immediately with catalog ranges. Rolled OCR runs after so a
-            // tall equip tip cannot block or abort the card (Golden Crow, etc.).
-            ShowHoverCard(name, ranges);
-            if (ranges.Count == 0 || !WindowsOcr.IsAvailable) return;
-            var expected = name;
-            _timer.Dispatcher.BeginInvoke(
-                () => EnrichRolledStats(expected, ranges),
-                DispatcherPriority.Background);
+            ranges = GearRolls.For(name);
         }
         catch
         {
-            // Never leave a settled item name with a silent missing card.
-            _shownItem = null;
-            Conceal();
+            ranges = [];
         }
-    }
 
-    private void ShowHoverCard(string name, IReadOnlyList<GearRoll> rolls)
-    {
-        var quote = _feed.Quote(name);
-        var read = new HoverRead
-        {
-            ItemName = name,
-            Quote = PriceCatalog.Lookup(name),
-            Trend = _market.Trend(name),
-            ListingPrices = quote.Listings,
-            SalePrices = quote.Sales,
-            MarketStatus = quote.Status,
-            Shops = _market.ActiveShops(name),
-            Rolls = rolls,
-        };
-        var view = HoverSections.Compose(read, _ui.IsEnabled, _ui.IsExpanded);
-        if (view == null)
+        // Open immediately with catalog ranges. Rolled OCR runs after so a
+        // tall equip tip cannot block or abort the card (Golden Crow, etc.).
+        if (!ShowHoverCard(name, ranges))
         {
             _shownItem = null;
             Conceal();
             return;
         }
 
-        _shownItem = name;
-        _card.Show(view, id =>
+        if (ranges.Count == 0 || !WindowsOcr.IsAvailable) return;
+        var expected = name;
+        _timer.Dispatcher.BeginInvoke(
+            () => EnrichRolledStats(expected, ranges),
+            DispatcherPriority.Background);
+    }
+
+    private bool ShowHoverCard(string name, IReadOnlyList<GearRoll> rolls)
+    {
+        try
         {
-            _ui.ToggleExpanded(id);
-            _shownItem = null;
-            if (_title != null) Present(_title);
-        });
+            var quote = _feed.Quote(name);
+            IReadOnlyList<HoverPricePoint> trend;
+            IReadOnlyList<HoverShop> shops;
+            try
+            {
+                trend = _market.Trend(name);
+                shops = _market.ActiveShops(name);
+            }
+            catch
+            {
+                trend = [];
+                shops = [];
+            }
+
+            var read = new HoverRead
+            {
+                ItemName = name,
+                Quote = PriceCatalog.Lookup(name),
+                Trend = trend,
+                ListingPrices = quote.Listings,
+                SalePrices = quote.Sales,
+                MarketStatus = quote.Status,
+                Shops = shops,
+                Rolls = rolls,
+            };
+            var view = HoverSections.Compose(read, _ui.IsEnabled, _ui.IsExpanded);
+            if (view == null) return false;
+
+            _shownItem = name;
+            _card.Show(view, id =>
+            {
+                _ui.ToggleExpanded(id);
+                _shownItem = null;
+                if (_title != null) Present(_title);
+            });
+            return true;
+        }
+        catch
+        {
+            return false;
+        }
     }
 
     private void EnrichRolledStats(string name, IReadOnlyList<GearRoll> ranges)
@@ -524,6 +577,7 @@ public sealed class InGameNotes : IDisposable
             return;
         }
 
+        // Empty OCR must leave the catalog ranges / track bars alone.
         if (rolled.Count == 0) return;
         if (!string.Equals(_title, name, StringComparison.Ordinal)
             || !string.Equals(_shownItem, name, StringComparison.Ordinal))
@@ -531,14 +585,9 @@ public sealed class InGameNotes : IDisposable
             return;
         }
 
-        try
-        {
-            ShowHoverCard(name, TooltipStats.Apply(ranges, rolled));
-        }
-        catch
-        {
-            // Keep the catalog-only card that is already open.
-        }
+        var withRoll = TooltipStats.Apply(ranges, rolled);
+        // Refresh needles in place; never Conceal if this rebuild fails.
+        if (!ShowHoverCard(name, withRoll)) return;
     }
 
     /// <summary>

@@ -388,15 +388,23 @@ public class HoverCardTests(ITestOutputHelper output)
         Assert.Equal("Diamond Ore", hold.Ready(2, frame: 4, Read));
         Assert.Equal(2, reads);
 
+        // Catalog / equip names settle on the first read (Crow/Wand path).
         var flicker = new NameHold();
-        Assert.Null(flicker.Ready(1, frame: 1, () => "Diamond Ore"));
+        Assert.Equal("Diamond Ore", flicker.Ready(1, frame: 1, () => "Diamond Ore"));
         Assert.Equal("Diamond Ore", flicker.Ready(2, frame: 2, () => "Diamond Ore"));
         Assert.Equal("Diamond Ore", flicker.Ready(3, frame: 3, () => null));
 
         var retry = new NameHold();
         Assert.Null(retry.Ready(1, frame: 1, () => null));
-        Assert.Null(retry.Ready(1, frame: 2, () => "Diamond Ore"));
+        Assert.Equal("Diamond Ore", retry.Ready(1, frame: 2, () => "Diamond Ore"));
         Assert.Equal("Diamond Ore", retry.Ready(1, frame: 3, () => null));
+
+        foreach (var equip in new[] { "Golden Crow", "Maple Shine Wand" })
+        {
+            var fast = new NameHold();
+            Assert.Equal(equip, fast.Ready(10, frame: 1, () => equip));
+            Assert.True(GearRolls.For(equip).Count > 0);
+        }
     }
 
     private static HoverRead ReadWithShop() => new()

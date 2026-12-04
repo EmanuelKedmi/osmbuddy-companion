@@ -1,10 +1,13 @@
+using MarketNotes.Companion.Scanning;
+
 namespace MarketNotes.Companion.Overlay;
 
 /// <summary>
 /// The item name, once the tooltip title has finished drawing. The card
 /// stays on that name while later frames shimmer. A new name replaces it
 /// only after the same read comes back again, or the same pixels last into
-/// the next sample.
+/// the next sample. Catalog equips (Golden Crow, Maple Shine Wand, …) accept
+/// on the first exact/recoverable read so tall tips are not stuck pending.
 /// </summary>
 public sealed class NameHold
 {
@@ -27,7 +30,12 @@ public sealed class NameHold
             _frame = frame;
             var name = Blank(read());
             if (name != null && string.Equals(name, _pending, StringComparison.Ordinal)) _accepted = name;
-            else if (name != null) _pending = name;
+            else if (name != null)
+            {
+                _pending = name;
+                // First catalog/equip read only — do not leapfrog an already-settled name.
+                if (_accepted == null && CanTrustFirstRead(name)) _accepted = name;
+            }
         }
         else if (frame != _frame)
         {
@@ -36,12 +44,23 @@ public sealed class NameHold
             else
             {
                 var name = Blank(read());
-                if (name != null) _pending = name;
+                if (name != null)
+                {
+                    _pending = name;
+                    if (_accepted == null && CanTrustFirstRead(name)) _accepted = name;
+                }
             }
         }
 
         return _accepted;
     }
+
+    /// <summary>
+    /// Exact catalog names and equips with roll ranges settle immediately —
+    /// waiting a second OCR sample is what left Crow/Wand on “Reading…”.
+    /// </summary>
+    private static bool CanTrustFirstRead(string name) =>
+        PriceCatalog.TryExact(name, out _) || GearRolls.For(name).Count > 0;
 
     public void Reset()
     {

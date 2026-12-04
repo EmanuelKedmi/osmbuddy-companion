@@ -18,15 +18,23 @@ public static class ItemTooltipFinder
     private const double LeftFromIcon = 20;
     private const double TopFromIcon = 42;
     private const double MaxWidth = 380;
-    private const double MaxHeight = 640;
+    // Tall inventory equips (Maple weapons, Crow family, …) need more than the
+    // old 640-unit cap or the pale icon sits above the scan window and Find misses.
+    private const double MaxHeight = 960;
+    /// <summary>How far above the cursor the pale-icon search looks.</summary>
+    public const int SearchUp = 1100;
+    /// <summary>How far below the cursor the pale-icon search looks.</summary>
+    public const int SearchDown = 640;
+    /// <summary>Horizontal half-width of the pale-icon search.</summary>
+    public const int SearchSide = 700;
 
     public static Hit? Find(byte[] bgra, int width, int height, int stride, int cursorX, int cursorY)
     {
         if (width < 64 || height < 64 || stride < width * 4 || bgra.Length < height * stride) return null;
-        var x0 = Math.Clamp(cursorX - 620, 2, width - 3);
-        var x1 = Math.Clamp(cursorX + 620, 2, width - 3);
-        var y0 = Math.Clamp(cursorY - 700, 2, height - 3);
-        var y1 = Math.Clamp(cursorY + 520, 2, height - 3);
+        var x0 = Math.Clamp(cursorX - SearchSide, 2, width - 3);
+        var x1 = Math.Clamp(cursorX + SearchSide, 2, width - 3);
+        var y0 = Math.Clamp(cursorY - SearchUp, 2, height - 3);
+        var y1 = Math.Clamp(cursorY + SearchDown, 2, height - 3);
         if (x1 - x0 < 40 || y1 - y0 < 40) return null;
 
         var image = new Image(bgra, width, height, stride);
