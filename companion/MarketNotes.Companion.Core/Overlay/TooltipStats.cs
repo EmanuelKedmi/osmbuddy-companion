@@ -10,44 +10,84 @@ namespace MarketNotes.Companion.Overlay;
 /// </summary>
 public static class TooltipStats
 {
+    // Tall-tip OCR mangles Attack / INT / HP often — keep patterns soft.
     private static readonly (string Pattern, string Label)[] Names =
     [
-        ("Weapon\\s*Att[a-z]{0,4}|W\\.?\\s*ATK|PAD", "Weapon Attack"),
-        ("Magic\\s*Att[a-z]{0,4}|M\\.?\\s*ATK|MAD", "Magic Attack"),
+        ("W(?:eapon|eapon|apon)?\\s*Att[a-z]{0,5}|W\\.?\\s*ATK|PAD", "Weapon Attack"),
+        ("M(?:agic|agic|aglc)?\\s*Att[a-z]{0,5}|M\\.?\\s*ATK|MAD", "Magic Attack"),
         ("Weapon\\s*Def(?:en[cs]e)?|W\\.?\\s*DEF|PDD", "Weapon Def"),
         ("Magic\\s*Def(?:en[cs]e)?|M\\.?\\s*DEF|MDD", "Magic Def"),
         ("Avoidability|Avoid|EVA", "Avoidability"),
         ("Accuracy|ACC", "Accuracy"),
-        ("Max\\s*HP|HP", "HP"),
-        ("Max\\s*MP|MP", "MP"),
+        ("Max\\s*H\\s*P|MaxHP|\\bHP\\b", "HP"),
+        ("Max\\s*M\\s*P|MaxMP|\\bMP\\b", "MP"),
         ("Speed", "Speed"),
         ("Jump", "Jump"),
-        ("STR", "STR"),
-        ("DEX", "DEX"),
-        ("INT", "INT"),
-        ("LUK", "LUK"),
+        ("\\bSTR\\b", "STR"),
+        ("\\bDEX\\b", "DEX"),
+        ("\\bINT\\b", "INT"),
+        ("\\bLUK\\b", "LUK"),
     ];
 
     public static IReadOnlyDictionary<string, int> FromLines(IEnumerable<string> lines)
     {
         var list = lines as IList<string> ?? lines.ToList();
         var found = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+
+        // Pass 1: same-line and glued matches on every line.
         for (var i = 0; i < list.Count; i++)
         {
             foreach (var (label, value) in ReadAll(list[i]))
             {
                 found[label] = value;
             }
+        }
 
-            // OCR often splits "WEAPON ATTACK" / ": 52" across lines.
-            if (i + 1 >= list.Count) continue;
+        // Pass 2: split "WEAPON ATTACK" / ": 52" pairs (do not skip lines that
+        // already contributed — tall tips often interleave labels and values).
+        for (var i = 0; i + 1 < list.Count; i++)
+        {
             if (!TryLabelOnly(list[i], out var lone)) continue;
             if (!TryValueOnly(list[i + 1], out var number)) continue;
             found[lone] = number;
-            i++;
+        }
+
+        // Pass 3: join adjacent lines and re-scan (OCR breaks mid-phrase).
+        for (var i = 0; i + 1 < list.Count; i++)
+        {
+            var joined = list[i].Trim() + " " + list[i + 1].Trim();
+            foreach (var (label, value) in ReadAll(joined))
+            {
+                found.TryAdd(label, value);
+            }
         }
 
         return found;
+    }
+
+    /// <summary>
+    /// Keep OCR hits that belong on this equip's catalog rows (and sit near the
+    /// rolled range). Merges multiple incomplete OCR passes for tall tips.
+    /// </summary>
+    public static void MergeInto(
+        IDictionary<string, int> target,
+        IReadOnlyDictionary<string, int> found,
+        IReadOnlyList<GearRoll> expected)
+    {
+        if (found.Count == 0) return;
+        if (expected.Count == 0)
+        {
+            foreach (var pair in found) target[pair.Key] = pair.Value;
+            return;
+        }
+
+        foreach (var roll in expected)
+        {
+            if (!found.TryGetValue(roll.Stat, out var value)) continue;
+            // Allow slight OCR digit noise outside the true roll band.
+            if (value < roll.Min - 3 || value > roll.Max + 3) continue;
+            target[roll.Stat] = value;
+        }
     }
 
     public static bool TryRead(string? raw, out string label, out int value)
@@ -90,7 +130,6 @@ public static class TooltipStats
         label = "";
         if (string.IsNullOrWhiteSpace(raw)) return false;
         var line = raw.Trim();
-        // Must not already carry a number — that was handled by ReadAll.
         if (Regex.IsMatch(line, @"\d", RegexOptions.CultureInvariant)) return false;
         foreach (var (pattern, name) in Names)
         {
@@ -132,7 +171,9 @@ public static class TooltipStats
         {
             if (rolled.TryGetValue(range.Stat, out var value))
             {
-                rows.Add(range with { Rolled = value });
+                // Clamp display roll into the bar; still show orange at edges.
+                var clamped = Math.Clamp(value, range.Min, range.Max);
+                rows.Add(range with { Rolled = clamped });
             }
             else
             {

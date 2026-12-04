@@ -228,6 +228,24 @@ public class HoverCardTests(ITestOutputHelper output)
         Assert.Equal(52, split["Weapon Attack"]);
         Assert.Equal(80, split["Magic Attack"]);
         Assert.Equal(3, split["LUK"]);
+
+        // Tall Maple Shine Wand tip — merge incomplete band OCRs (live: only MP).
+        var wand = GearRolls.For("Maple Shine Wand");
+        Assert.Equal(5, wand.Count);
+        var merged = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+        TooltipStats.MergeInto(merged, TooltipStats.FromLines(["MP : 91"]), wand);
+        TooltipStats.MergeInto(
+            merged,
+            TooltipStats.FromLines(["WEAPON ATTACK : 52", "MAGIC ATTACK : 80", "INT : 1", "Max HP : 100"]),
+            wand);
+        Assert.Equal(5, merged.Count);
+        Assert.Equal(52, merged["Weapon Attack"]);
+        Assert.Equal(80, merged["Magic Attack"]);
+        Assert.Equal(1, merged["INT"]);
+        Assert.Equal(100, merged["HP"]);
+        Assert.Equal(91, merged["MP"]);
+        var applied = TooltipStats.Apply(wand, merged);
+        Assert.All(applied, row => Assert.NotNull(row.Rolled));
     }
 
     [Fact]

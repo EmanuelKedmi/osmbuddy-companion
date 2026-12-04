@@ -907,7 +907,7 @@ public sealed class InGameNotes : IDisposable
         IReadOnlyDictionary<string, int> rolled;
         try
         {
-            rolled = ReadRolledStats();
+            rolled = ReadRolledStats(ranges);
         }
         catch (Exception ex)
         {
@@ -920,21 +920,21 @@ public sealed class InGameNotes : IDisposable
             return;
         }
 
-        // Empty OCR must leave the catalog ranges / average marks alone.
-        if (rolled.Count == 0)
+        // Incomplete tall-tip OCR (live: only MP of 5 Wand rows) — retry once more.
+        var incomplete = rolled.Count > 0 && rolled.Count < ranges.Count;
+        if (rolled.Count == 0 || (incomplete && attempt < 2))
         {
             TraceHover(new NotesHoverTrace
             {
-                Stage = "enrich-empty",
+                Stage = rolled.Count == 0 ? "enrich-empty" : "enrich-partial",
                 OcrName = name,
                 Tip = _anchor is { } a ? $"{a.Width}x{a.Height}" : null,
-                Rolls = $"catalog={ranges.Count}",
+                Rolls = $"got={rolled.Count}/{ranges.Count}",
                 Note = $"try={attempt};{_enrichDetail ?? "keep average marks"}",
             });
-            // One delayed retry — tip body often lands a frame after title OCR.
-            if (attempt < 1)
+            if (attempt < 2)
             {
-                var delay = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(180) };
+                var delay = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(180 + attempt * 120) };
                 delay.Tick += (_, _) =>
                 {
                     delay.Stop();
@@ -943,7 +943,8 @@ public sealed class InGameNotes : IDisposable
                 delay.Start();
             }
 
-            return;
+            // Apply whatever we have so far (e.g. MP) while waiting for retry.
+            if (rolled.Count == 0) return;
         }
 
         if (!string.Equals(_title, name, StringComparison.Ordinal)
@@ -991,11 +992,10 @@ public sealed class InGameNotes : IDisposable
     }
 
     /// <summary>
-    /// Read the rolled numbers off the client's tooltip body. Empty when OCR
-    /// is off or the pixels cannot be copied. Tries tip body crops + 1×/2× ink
-    /// so tall equips and ocr-hunt anchors still yield orange needles.
+    /// Read rolled numbers off the tooltip body. Merges every region/scale pass
+    /// — live f3a51a9 returned early on a mid-body OCR that only saw MP.
     /// </summary>
-    private IReadOnlyDictionary<string, int> ReadRolledStats()
+    private IReadOnlyDictionary<string, int> ReadRolledStats(IReadOnlyList<GearRoll> expected)
     {
         _enrichDetail = null;
         try
@@ -1019,18 +1019,17 @@ public sealed class InGameNotes : IDisposable
             }
 
             var cropW = Math.Max(anchor.Width, 380);
-            var cropH = Math.Max(anchor.Height, 520);
+            var cropH = Math.Max(anchor.Height, 560);
             var shot = HoverSample.Copy(_share, client, anchor.X, anchor.Y, cropW, cropH);
             if (shot == null)
             {
-                // Fall back: sample beside the cursor (hunt tip may be mis-anchored).
                 shot = HoverSample.Copy(
                     _share,
                     client,
                     _hitCursorX - 40,
                     _hitCursorY - 360,
                     400,
-                    520);
+                    560);
             }
 
             if (shot == null)
@@ -1041,7 +1040,9 @@ public sealed class InGameNotes : IDisposable
 
             var frame = shot.Value.Frame;
             var stride = frame.Width * 4;
+            var merged = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
             string? bestRaw = null;
+            var passes = 0;
             foreach (var region in TipBodyRegions(frame.Width, frame.Height))
             {
                 foreach (var scale in (ReadOnlySpan<int>)[1, 2])
@@ -1052,19 +1053,19 @@ public sealed class InGameNotes : IDisposable
                             ? TooltipTitle.InkLoose(frame.Bgra, frame.Width, frame.Height, stride, region, scale)
                             : TooltipTitle.Ink(frame.Bgra, frame.Width, frame.Height, stride, region, scale);
                         var lines = WindowsOcr.ReadLines(ink.Bgra, ink.Width, ink.Height);
-                        if (lines.Count > 0) bestRaw ??= string.Join("|", lines);
+                        if (lines.Count > 0) bestRaw = string.Join("|", lines);
                         var rolled = TooltipStats.FromLines(lines);
                         if (rolled.Count == 0) continue;
-                        _enrichDetail =
-                            $"ok scale={scale} loose={loose} body={region.Width}x{region.Height} lines={lines.Count} crop={frame.Width}x{frame.Height}";
-                        return rolled;
+                        passes++;
+                        TooltipStats.MergeInto(merged, rolled, expected);
                     }
                 }
             }
 
-            _enrichDetail =
-                $"no-stat-lines crop={frame.Width}x{frame.Height} raw={TrimOcr(bestRaw ?? "", 100)}";
-            return EmptyRolled;
+            _enrichDetail = merged.Count > 0
+                ? $"merged={merged.Count}/{expected.Count} passes={passes} crop={frame.Width}x{frame.Height} keys={string.Join(",", merged.Keys)}"
+                : $"no-stat-lines crop={frame.Width}x{frame.Height} raw={TrimOcr(bestRaw ?? "", 100)}";
+            return merged.Count > 0 ? merged : EmptyRolled;
         }
         catch (Exception ex)
         {
@@ -1073,20 +1074,19 @@ public sealed class InGameNotes : IDisposable
         }
     }
 
-    /// <summary>Full tip, then body under the title (skip icon/title noise).</summary>
+    /// <summary>
+    /// Full tip, upper/mid/lower bands — tall Maple Shine tips put ATT near the
+    /// top and MP near the bottom; merge all bands.
+    /// </summary>
     private static IEnumerable<PixelRect> TipBodyRegions(int width, int height)
     {
         yield return new PixelRect(0, 0, width, height);
-        var top = Math.Min(height / 5, 70);
-        if (height - top >= 48)
+        var band = Math.Max(64, height / 3);
+        for (var y = 0; y < height; y += Math.Max(40, band / 2))
         {
-            yield return new PixelRect(0, top, width, height - top);
-        }
-
-        var mid = Math.Min(height / 3, 110);
-        if (height - mid >= 48)
-        {
-            yield return new PixelRect(0, mid, width, height - mid);
+            var h = Math.Min(band, height - y);
+            if (h < 40) break;
+            yield return new PixelRect(0, y, width, h);
         }
     }
 

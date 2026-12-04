@@ -241,19 +241,23 @@ public partial class HoverCardWindow : Window
             StrokeThickness = 1,
             Opacity = 0.55,
         });
-        // Orange needle only when OCR read a real roll.
+        // Orange needle only when OCR read a real roll. Keep the full width
+        // inside the track at 0 and 1 (live: edge rolls looked missing).
         if (needle is double position)
         {
-            var x = 3 + (width - 6) * Math.Clamp(position, 0, 1);
+            const double needleW = 3;
+            const double pad = 2;
+            var travel = Math.Max(0, width - pad * 2 - needleW);
+            var left = pad + travel * Math.Clamp(position, 0, 1);
             canvas.Children.Add(new Rectangle
             {
-                Width = 3,
+                Width = needleW,
                 Height = height - 2,
                 Fill = NeedleFill,
                 RadiusX = 1,
                 RadiusY = 1,
             });
-            Canvas.SetLeft(canvas.Children[^1], x - 1.5);
+            Canvas.SetLeft(canvas.Children[^1], left);
             Canvas.SetTop(canvas.Children[^1], 1);
         }
 
