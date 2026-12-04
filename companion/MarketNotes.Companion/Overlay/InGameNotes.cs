@@ -452,55 +452,94 @@ public sealed class InGameNotes : IDisposable
 
     private void BindCard(string name)
     {
-        var quote = _feed.Quote(name);
-        var ranges = GearRolls.For(name);
-        var read = new HoverRead
+        try
         {
-            ItemName = name,
-            Quote = PriceCatalog.Lookup(name),
-            Trend = _market.Trend(name),
-            ListingPrices = quote.Listings,
-            SalePrices = quote.Sales,
-            MarketStatus = quote.Status,
-            Shops = _market.ActiveShops(name),
-            Rolls = ranges.Count == 0 ? ranges : TooltipStats.Apply(ranges, ReadRolledStats()),
-        };
-        var view = HoverSections.Compose(read, _ui.IsEnabled, _ui.IsExpanded);
-        if (view == null)
+            var quote = _feed.Quote(name);
+            var ranges = GearRolls.For(name);
+            // Catalog ranges must show even when rolled-stat OCR fails on a tall
+            // equip tip. Market listings are optional; Pricing still draws.
+            IReadOnlyList<GearRoll> rolls = ranges;
+            if (ranges.Count > 0)
+            {
+                try
+                {
+                    rolls = TooltipStats.Apply(ranges, ReadRolledStats());
+                }
+                catch
+                {
+                    rolls = ranges;
+                }
+            }
+
+            var read = new HoverRead
+            {
+                ItemName = name,
+                Quote = PriceCatalog.Lookup(name),
+                Trend = _market.Trend(name),
+                ListingPrices = quote.Listings,
+                SalePrices = quote.Sales,
+                MarketStatus = quote.Status,
+                Shops = _market.ActiveShops(name),
+                Rolls = rolls,
+            };
+            var view = HoverSections.Compose(read, _ui.IsEnabled, _ui.IsExpanded);
+            if (view == null)
+            {
+                _shownItem = null;
+                Conceal();
+                return;
+            }
+
+            _shownItem = name;
+            _card.Show(view, id =>
+            {
+                _ui.ToggleExpanded(id);
+                _shownItem = null;
+                if (_title != null) Present(_title);
+            });
+        }
+        catch
         {
+            // Never leave a settled item name with a silent missing card.
             _shownItem = null;
             Conceal();
-            return;
         }
-
-        _shownItem = name;
-        _card.Show(view, id =>
-        {
-            _ui.ToggleExpanded(id);
-            _shownItem = null;
-            if (_title != null) Present(_title);
-        });
     }
 
     /// <summary>
     /// Read the rolled numbers off the client's tooltip body. Empty when OCR
-    /// is off or the tooltip pixels cannot be copied.
+    /// is off, the tip is too large to ink safely, or the pixels cannot be copied.
+    /// Catalog STATS still show without these numbers.
     /// </summary>
     private IReadOnlyDictionary<string, int> ReadRolledStats()
     {
-        if (_share == null || _anchor is not { } anchor || !WindowsOcr.IsAvailable) return EmptyRolled;
-        if (!GameClientBounds.TryGet(_share, out var client)) return EmptyRolled;
-        var shot = HoverSample.Copy(_share, client, anchor.X, anchor.Y, anchor.Width, anchor.Height);
-        if (shot == null) return EmptyRolled;
-        var frame = shot.Value.Frame;
-        var ink = TooltipTitle.Ink(
-            frame.Bgra,
-            frame.Width,
-            frame.Height,
-            frame.Width * 4,
-            new PixelRect(0, 0, frame.Width, frame.Height),
-            _inkScale);
-        return TooltipStats.FromLines(WindowsOcr.ReadLines(ink.Bgra, ink.Width, ink.Height));
+        try
+        {
+            if (_share == null || _anchor is not { } anchor || !WindowsOcr.IsAvailable) return EmptyRolled;
+            if (anchor.Width < 8 || anchor.Height < 8) return EmptyRolled;
+            // Full-tip ink at 2× for a tall equip (Golden Crow, Maple weapons)
+            // can allocate hundreds of MB and abort BindCard before the window
+            // opens. Skip rolled OCR then; range/average STATS still draw.
+            if ((long)anchor.Width * anchor.Height > 140_000) return EmptyRolled;
+            if (!GameClientBounds.TryGet(_share, out var client)) return EmptyRolled;
+            var shot = HoverSample.Copy(_share, client, anchor.X, anchor.Y, anchor.Width, anchor.Height);
+            if (shot == null) return EmptyRolled;
+            var frame = shot.Value.Frame;
+            var scale = Math.Min(_inkScale, 2);
+            if ((long)frame.Width * frame.Height * scale * scale > 500_000) scale = 1;
+            var ink = TooltipTitle.Ink(
+                frame.Bgra,
+                frame.Width,
+                frame.Height,
+                frame.Width * 4,
+                new PixelRect(0, 0, frame.Width, frame.Height),
+                scale);
+            return TooltipStats.FromLines(WindowsOcr.ReadLines(ink.Bgra, ink.Width, ink.Height));
+        }
+        catch
+        {
+            return EmptyRolled;
+        }
     }
 
     private static readonly IReadOnlyDictionary<string, int> EmptyRolled =

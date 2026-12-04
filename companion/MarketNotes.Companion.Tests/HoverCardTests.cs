@@ -457,4 +457,50 @@ public class HoverCardTests(ITestOutputHelper output)
         return (pixels, width, height);
     }
 #pragma warning restore CA1416
+
+    [Fact]
+    public void Equip_card_opens_with_stats_when_market_listings_are_empty()
+    {
+        foreach (var name in new[] { "Golden Crow", "Maple Shine Wand" })
+        {
+            var rolls = GearRolls.For(name);
+            Assert.True(rolls.Count > 0, name + " should have catalog rolls");
+            var read = new HoverRead
+            {
+                ItemName = name,
+                Quote = PriceCatalog.Lookup(name),
+                Rolls = rolls,
+                ListingPrices = [],
+                SalePrices = [],
+                Trend = [],
+                Shops = [],
+                MarketStatus = null,
+            };
+            var card = HoverSections.Compose(read, _ => true, _ => false);
+            Assert.NotNull(card);
+            Assert.Contains(card!.Sections, section => section.Id == "gear-rolls");
+            Assert.Contains(card.Sections, section => section.Id == "price-trend");
+            var pricing = Assert.Single(card.Sections, section => section.Id == "price-trend");
+            Assert.Contains(
+                pricing.Lines,
+                line => line.Text.Contains("none yet", StringComparison.Ordinal)
+                    || line.Text.Contains("NPC", StringComparison.Ordinal)
+                    || line.Text.Contains("No listed", StringComparison.Ordinal)
+                    || line.Text.Contains("database", StringComparison.Ordinal));
+        }
+    }
+
+    [Fact]
+    public void Card_still_opens_when_only_stats_enabled_and_quote_is_missing()
+    {
+        var rolls = GearRolls.For("Maple Shine Wand");
+        var card = HoverSections.Compose(new HoverRead
+        {
+            ItemName = "Maple Shine Wand",
+            Quote = PriceQuote.Missing,
+            Rolls = rolls,
+        }, id => id == "gear-rolls", _ => false);
+        Assert.NotNull(card);
+        Assert.Equal(["gear-rolls"], card!.Sections.Select(section => section.Id));
+    }
 }
