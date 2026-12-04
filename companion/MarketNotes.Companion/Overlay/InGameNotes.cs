@@ -329,15 +329,24 @@ public sealed class InGameNotes : IDisposable
         var shot = HoverSample.Copy(_share, client, sampleX, sampleY, sampleW, sampleH);
         if (shot == null)
         {
+            TraceHover(new NotesHoverTrace { Stage = "crop-miss", Note = $"sample {sampleW}x{sampleH}" });
             Miss();
             return;
         }
 
         var frame = shot.Value.Frame;
         var stride = frame.Width * 4;
-        var found = ItemTooltipFinder.Find(frame.Bgra, frame.Width, frame.Height, stride, cursorX - shot.Value.OriginX, cursorY - shot.Value.OriginY);
-        if (found == null)
+        var localX = cursorX - shot.Value.OriginX;
+        var localY = cursorY - shot.Value.OriginY;
+        var probe = ItemTooltipFinder.Probe(frame.Bgra, frame.Width, frame.Height, stride, localX, localY);
+        if (probe.Hit is not { } found)
         {
+            TraceHover(new NotesHoverTrace
+            {
+                Stage = "find-miss",
+                Find = $"{probe.Method} pale={probe.PaleRuns} icons={probe.Icons} boxed={probe.Boxed}",
+                Note = probe.Detail,
+            });
             Miss();
             return;
         }
@@ -345,15 +354,20 @@ public sealed class InGameNotes : IDisposable
         _misses = 0;
         _hitCursorX = cursorX;
         _hitCursorY = cursorY;
-        _anchor = Shift(found.Value.Bounds, shot.Value.OriginX, shot.Value.OriginY);
-        _titleAt = Shift(found.Value.Title, shot.Value.OriginX, shot.Value.OriginY);
-        _inkScale = found.Value.Icon.Width < 96 ? 2 : 1;
-        var hash = TooltipTitle.Hash(frame.Bgra, frame.Width, frame.Height, stride, found.Value.Title);
+        _anchor = Shift(found.Bounds, shot.Value.OriginX, shot.Value.OriginY);
+        _titleAt = Shift(found.Title, shot.Value.OriginX, shot.Value.OriginY);
+        _inkScale = found.Icon.Width < 96 ? 2 : 1;
+        var hash = TooltipTitle.Hash(frame.Bgra, frame.Width, frame.Height, stride, found.Title);
         _titleHash = hash;
-        var titleRect = found.Value.Title;
-        var tipBounds = found.Value.Bounds;
+        var titleRect = found.Title;
+        var tipBounds = found.Bounds;
         var scale = _inkScale;
-        ShowSettled(_names.Ready(hash, ++_sampleId, () => ReadTooltipName(frame.Bgra, frame.Width, frame.Height, stride, titleRect, tipBounds, scale)));
+        string? ocrRaw = null;
+        ShowSettled(_names.Ready(hash, ++_sampleId, () =>
+        {
+            var read = ReadTooltipName(frame.Bgra, frame.Width, frame.Height, stride, titleRect, tipBounds, scale, out ocrRaw);
+            return read;
+        }), probe, found, ocrRaw);
     }
 
     /// <summary>
@@ -368,11 +382,15 @@ public sealed class InGameNotes : IDisposable
         int stride,
         PixelRect title,
         PixelRect tip,
-        int scale)
+        int scale,
+        out string? raw)
     {
+        raw = null;
         if (!WindowsOcr.IsAvailable) return null;
         var ink = TooltipTitle.Ink(bgra, width, height, stride, title, scale);
-        var name = TooltipName.FromLines(WindowsOcr.ReadLines(ink.Bgra, ink.Width, ink.Height));
+        var lines = WindowsOcr.ReadLines(ink.Bgra, ink.Width, ink.Height);
+        raw = string.Join("|", lines);
+        var name = TooltipName.FromLines(lines);
         if (!string.IsNullOrWhiteSpace(name)) return name;
 
         var bandHeight = Math.Clamp(Math.Max(title.Height + 28, tip.Height / 4), 32, Math.Max(32, tip.Height));
@@ -382,18 +400,27 @@ public sealed class InGameNotes : IDisposable
             Math.Max(8, tip.Width - 4),
             Math.Min(bandHeight, Math.Max(8, tip.Height - 4)));
         var wide = TooltipTitle.Ink(bgra, width, height, stride, band, Math.Min(scale, 2));
-        return TooltipName.FromLines(WindowsOcr.ReadLines(wide.Bgra, wide.Width, wide.Height));
+        var wideLines = WindowsOcr.ReadLines(wide.Bgra, wide.Width, wide.Height);
+        raw = string.Join("|", wideLines);
+        return TooltipName.FromLines(wideLines);
     }
 
     private void Miss()
     {
-        if (++_misses <= 1) return;
+        // Tall tips flicker between find hits — tolerate a few misses so the
+        // card does not vanish while OCR/Find recovers.
+        if (++_misses <= 4) return;
+        TraceHover(new NotesHoverTrace { Stage = "miss-clear", Note = $"misses={_misses}" });
         ForgetTooltip();
         Conceal();
         _panel.SetStatus("No item tooltip by the pointer.");
     }
 
-    private void ShowSettled(string? name)
+    private void ShowSettled(
+        string? name,
+        ItemTooltipFinder.ProbeResult? probe = null,
+        ItemTooltipFinder.Hit? hit = null,
+        string? ocrRaw = null)
     {
         var seen = _names.Latest;
         if (!string.IsNullOrWhiteSpace(seen)) _feed.Quote(seen);
@@ -401,13 +428,54 @@ public sealed class InGameNotes : IDisposable
         {
             _title = null;
             Conceal();
-            _panel.SetStatus(WindowsOcr.IsAvailable ? "Reading the name…" : WindowsOcr.Status);
+            var reading = WindowsOcr.IsAvailable ? "Reading the name…" : WindowsOcr.Status;
+            if (probe != null)
+            {
+                TraceHover(new NotesHoverTrace
+                {
+                    Stage = "ocr-pending",
+                    Find = $"{probe.Value.Method} pale={probe.Value.PaleRuns} icons={probe.Value.Icons} boxed={probe.Value.Boxed}",
+                    Tip = hit is { } h ? $"{h.Bounds.X},{h.Bounds.Y} {h.Bounds.Width}x{h.Bounds.Height}" : null,
+                    TitleRect = hit is { } t ? $"{t.Title.X},{t.Title.Y} {t.Title.Width}x{t.Title.Height}" : null,
+                    OcrRaw = ocrRaw,
+                    OcrName = seen,
+                    Note = reading,
+                });
+            }
+            else
+            {
+                _panel.SetStatus(reading);
+            }
+
             return;
         }
 
         _title = name;
-        _panel.SetStatus(_title);
+        if (probe != null)
+        {
+            TraceHover(new NotesHoverTrace
+            {
+                Stage = "name-settled",
+                Find = probe.Value.Method,
+                Tip = hit is { } h ? $"{h.Bounds.X},{h.Bounds.Y} {h.Bounds.Width}x{h.Bounds.Height}" : null,
+                TitleRect = hit is { } t ? $"{t.Title.X},{t.Title.Y} {t.Title.Width}x{t.Title.Height}" : null,
+                OcrRaw = ocrRaw,
+                OcrName = name,
+            });
+        }
+        else
+        {
+            _panel.SetStatus(_title);
+        }
+
         Present(_title);
+    }
+
+    private void TraceHover(NotesHoverTrace trace)
+    {
+        NotesHoverLog.Append(trace);
+        var status = trace.StatusLine();
+        if (NotesHoverLog.ShouldShowStatus(status)) _panel.SetStatus(status);
     }
 
     private static PixelRect Shift(PixelRect rect, int originX, int originY) =>
@@ -495,10 +563,17 @@ public sealed class InGameNotes : IDisposable
 
         // Open immediately with catalog ranges. Rolled OCR runs after so a
         // tall equip tip cannot block or abort the card (Golden Crow, etc.).
-        if (!ShowHoverCard(name, ranges))
+        if (!ShowHoverCard(name, ranges, stage: "bind"))
         {
             _shownItem = null;
             Conceal();
+            TraceHover(new NotesHoverTrace
+            {
+                Stage = "compose-null",
+                OcrName = name,
+                Rolls = $"catalog={ranges.Count}",
+                Note = "ShowHoverCard failed",
+            });
             return;
         }
 
@@ -509,7 +584,7 @@ public sealed class InGameNotes : IDisposable
             DispatcherPriority.Background);
     }
 
-    private bool ShowHoverCard(string name, IReadOnlyList<GearRoll> rolls)
+    private bool ShowHoverCard(string name, IReadOnlyList<GearRoll> rolls, string stage = "show")
     {
         try
         {
@@ -548,10 +623,31 @@ public sealed class InGameNotes : IDisposable
                 _shownItem = null;
                 if (_title != null) Present(_title);
             });
+            var stats = view.Sections.FirstOrDefault(section => section.Id == "gear-rolls");
+            var needles = stats == null
+                ? "-"
+                : string.Join(",", stats.Stats.Select(row =>
+                    row.Rolled is int rolled
+                        ? $"{row.Stat}:{rolled}@{row.Needle:0.##}"
+                        : $"{row.Stat}:avg"));
+            TraceHover(new NotesHoverTrace
+            {
+                Stage = stage,
+                OcrName = name,
+                Sections = string.Join("+", view.Sections.Select(section => section.Id)),
+                Rolls = $"n={rolls.Count} rolled={rolls.Count(roll => roll.Rolled != null)}",
+                Needles = needles,
+            });
             return true;
         }
-        catch
+        catch (Exception ex)
         {
+            TraceHover(new NotesHoverTrace
+            {
+                Stage = stage + "-throw",
+                OcrName = name,
+                Note = ex.GetType().Name,
+            });
             return false;
         }
     }
@@ -564,6 +660,12 @@ public sealed class InGameNotes : IDisposable
             || _share == null
             || _anchor == null)
         {
+            TraceHover(new NotesHoverTrace
+            {
+                Stage = "enrich-skip",
+                OcrName = name,
+                Note = $"title={_title} shown={_shownItem} anchor={_anchor != null}",
+            });
             return;
         }
 
@@ -572,13 +674,30 @@ public sealed class InGameNotes : IDisposable
         {
             rolled = ReadRolledStats();
         }
-        catch
+        catch (Exception ex)
         {
+            TraceHover(new NotesHoverTrace
+            {
+                Stage = "enrich-throw",
+                OcrName = name,
+                Note = ex.GetType().Name,
+            });
             return;
         }
 
-        // Empty OCR must leave the catalog ranges / track bars alone.
-        if (rolled.Count == 0) return;
+        // Empty OCR must leave the catalog ranges / average marks alone.
+        if (rolled.Count == 0)
+        {
+            TraceHover(new NotesHoverTrace
+            {
+                Stage = "enrich-empty",
+                OcrName = name,
+                Rolls = $"catalog={ranges.Count}",
+                Note = "keep average marks; no orange needles yet",
+            });
+            return;
+        }
+
         if (!string.Equals(_title, name, StringComparison.Ordinal)
             || !string.Equals(_shownItem, name, StringComparison.Ordinal))
         {
@@ -586,8 +705,16 @@ public sealed class InGameNotes : IDisposable
         }
 
         var withRoll = TooltipStats.Apply(ranges, rolled);
+        TraceHover(new NotesHoverTrace
+        {
+            Stage = "enrich-apply",
+            OcrName = name,
+            Rolls = string.Join(",", rolled.Select(pair => $"{pair.Key}={pair.Value}")),
+            Needles = string.Join(",", withRoll.Select(roll =>
+                roll.Rolled is int value ? $"{roll.Stat}:{value}" : $"{roll.Stat}:-")),
+        });
         // Refresh needles in place; never Conceal if this rebuild fails.
-        if (!ShowHoverCard(name, withRoll)) return;
+        _ = ShowHoverCard(name, withRoll, stage: "enrich-show");
     }
 
     /// <summary>

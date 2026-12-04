@@ -158,11 +158,13 @@ public class HoverCardTests(ITestOutputHelper output)
         Assert.Equal(8, rolls.Stats[0].Rolled);
         Assert.Equal("(+2)", rolls.Stats[0].Delta);
         Assert.Equal(5 / 6d, rolls.Stats[0].Needle!.Value, 5);
+        Assert.Equal(0.5, rolls.Stats[0].AverageMark, 5);
         Assert.Equal("DEX", rolls.Stats[1].Stat);
         Assert.Equal("1~4", rolls.Stats[1].Range);
         Assert.Null(rolls.Stats[1].Rolled);
         Assert.Null(rolls.Stats[1].Delta);
         Assert.Null(rolls.Stats[1].Needle);
+        Assert.Equal(1 / 3d, rolls.Stats[1].AverageMark, 5);
 
         var wand = GearRolls.For("Maple Shine Wand");
         Assert.Contains(wand, roll => roll == new GearRoll("Magic Attack", 75, 80, 85));

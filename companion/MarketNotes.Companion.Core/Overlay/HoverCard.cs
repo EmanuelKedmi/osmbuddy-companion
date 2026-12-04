@@ -20,7 +20,9 @@ public sealed class GearStatRow
     public int Average { get; init; }
     public int? Rolled { get; init; }
     public string? Delta { get; init; }
-    /// <summary>0 is min, 1 is max. Null when the roll is unknown — never force the midpoint.</summary>
+    /// <summary>0 is min, 1 is max for the catalog average — always drawn as a muted mark.</summary>
+    public double AverageMark { get; init; }
+    /// <summary>0 is min, 1 is max for the OCR roll. Null until rolled OCR lands.</summary>
     public double? Needle { get; init; }
 }
 
@@ -249,6 +251,7 @@ public sealed class GearRollSection : IHoverSection
         {
             if (string.IsNullOrWhiteSpace(roll.Stat)) continue;
             var span = roll.Max - roll.Min;
+            var averageMark = span <= 0 ? 0.5 : Math.Clamp((roll.Average - roll.Min) / (double)span, 0, 1);
             double? needle = null;
             string? delta = null;
             if (roll.Rolled is int rolled)
@@ -265,6 +268,7 @@ public sealed class GearRollSection : IHoverSection
                 Average = roll.Average,
                 Rolled = roll.Rolled,
                 Delta = delta,
+                AverageMark = averageMark,
                 Needle = needle,
             });
         }

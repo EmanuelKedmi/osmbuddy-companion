@@ -23,7 +23,8 @@ static class HoverSample
         var bottom = Math.Clamp(y + height, top + 1, client.Height);
         var w = right - left;
         var h = bottom - top;
-        if (w < 8 || h < 8 || w > 2000 || h > 2000) return null;
+        // Tall inventory tips need a large crop (SearchUp+SearchDown ≈ 1740).
+        if (w < 8 || h < 8 || w > 2500 || h > 2500) return null;
 
         var previous = IntPtr.Zero;
         var dpi = source.Kind == ShareKind.Window && NativeMethods.IsWindow(source.WindowHandle);
