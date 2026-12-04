@@ -216,6 +216,12 @@ public class HoverCardTests(ITestOutputHelper output)
         Assert.Equal(1, rolled["Magic Def"]);
         Assert.Equal(78, rolled["Magic Attack"]);
         Assert.False(rolled.ContainsKey("HP"));
+
+        // Glued OCR / soft Attack spelling from tall-tip enrich.
+        var glued = TooltipStats.FromLines(["Weapon Attck : 52 Magic Attack : 80 Max HP : 95"]);
+        Assert.Equal(52, glued["Weapon Attack"]);
+        Assert.Equal(80, glued["Magic Attack"]);
+        Assert.Equal(95, glued["HP"]);
     }
 
     [Fact]

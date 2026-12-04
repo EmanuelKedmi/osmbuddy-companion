@@ -65,6 +65,14 @@ public static class ItemTooltipFinder
             return relaxed with { Method = "pale-relaxed" };
         }
 
+        // Live Crow/Wand: many pale runs, zero icons — navy surround fails over
+        // inventory. Accept a pale square without navy ring, then estimate the box.
+        var loose = ScanPaleLoose(image, x0, x1, y0, y1, cursorX, cursorY);
+        if (loose.Hit != null)
+        {
+            return loose with { Method = "pale-loose" };
+        }
+
         // Last resort: locate translucent navy tip chrome near the cursor, then
         // look for a pale icon inside that panel (inventory slot tips).
         var navy = ScanNavyPanel(image, x0, x1, y0, y1, cursorX, cursorY);
@@ -76,10 +84,10 @@ public static class ItemTooltipFinder
         return new ProbeResult(
             null,
             "miss",
-            strict.PaleRuns + relaxed.PaleRuns,
-            strict.Icons + relaxed.Icons,
-            strict.Boxed + relaxed.Boxed,
-            $"strict={strict.Detail};relaxed={relaxed.Detail};navy={navy.Detail}");
+            strict.PaleRuns + relaxed.PaleRuns + loose.PaleRuns,
+            strict.Icons + relaxed.Icons + loose.Icons,
+            strict.Boxed + relaxed.Boxed + loose.Boxed,
+            $"strict={strict.Detail};relaxed={relaxed.Detail};loose={loose.Detail};navy={navy.Detail}");
     }
 
     private static ProbeResult ScanPale(
@@ -135,6 +143,55 @@ public static class ItemTooltipFinder
         return new ProbeResult(
             best,
             strict ? "pale-strict" : "pale-relaxed",
+            paleRuns,
+            icons,
+            boxed,
+            best == null ? "none" : $"dist={bestDistance}");
+    }
+
+    /// <summary>
+    /// Pale icon square without the navy-ring checks — inventory chrome kills
+    /// Square() for Crow/Wand (live: paleRuns≫0, icons=0).
+    /// </summary>
+    private static ProbeResult ScanPaleLoose(Image image, int x0, int x1, int y0, int y1, int cursorX, int cursorY)
+    {
+        Hit? best = null;
+        var bestDistance = long.MaxValue;
+        var paleRuns = 0;
+        var icons = 0;
+        var boxed = 0;
+        for (var y = y0; y <= y1; y++)
+        {
+            var x = x0;
+            while (x <= x1)
+            {
+                if (!image.Pale(x, y))
+                {
+                    x++;
+                    continue;
+                }
+
+                var start = x;
+                while (x <= x1 && image.Pale(x, y)) x++;
+                var length = x - start;
+                if (length is < 32 or > 180) continue;
+                paleRuns++;
+                var icon = SquareLoose(image, start, y, length);
+                if (icon == null) continue;
+                icons++;
+                var hit = EstimateBox(image, icon.Value);
+                if (hit == null) continue;
+                boxed++;
+                var distance = DistToRect(cursorX, cursorY, hit.Value.Bounds);
+                if (distance >= bestDistance) continue;
+                best = hit;
+                bestDistance = distance;
+            }
+        }
+
+        return new ProbeResult(
+            best,
+            "pale-loose",
             paleRuns,
             icons,
             boxed,
@@ -256,6 +313,28 @@ public static class ItemTooltipFinder
         return new PixelRect(x, y, length, size);
     }
 
+    /// <summary>Pale square geometry only — no navy surround (Crow inventory tips).</summary>
+    private static PixelRect? SquareLoose(Image image, int x, int y, int length)
+    {
+        if (x < 1 || y < 1 || x + length >= image.Width - 1) return null;
+        var bottom = -1;
+        var low = y + (int)(length * 0.7);
+        var high = Math.Min(image.Height - 2, y + (int)Math.Ceiling(length * 1.3));
+        for (var row = high; row >= low; row--)
+        {
+            if (image.PaleRow(row, x + 1, x + length - 1) < 0.4) continue;
+            bottom = row;
+            break;
+        }
+
+        if (bottom < 0) return null;
+        var size = bottom - y + 1;
+        if (Math.Abs(size - length) > length * 0.35) return null;
+        if (image.PaleColumn(x + 1, y, bottom) < 0.35) return null;
+        if (image.PaleColumn(x + length - 2, y, bottom) < 0.35) return null;
+        return new PixelRect(x, y, length, size);
+    }
+
     /// <summary>
     /// The box around the square. Left and top are fixed offsets. Right and
     /// bottom are where the empty margin strips stop being navy: the strip
@@ -313,8 +392,9 @@ public static class ItemTooltipFinder
         var left = icon.X - U(LeftFromIcon);
         var top = icon.Y - U(TopFromIcon);
         if (left < 0 || top < 0) return null;
-        var right = Math.Min(image.Width - 1, left + U(240));
-        var bottom = Math.Min(image.Height - 1, Math.Max(icon.Bottom + U(120), top + U(180)));
+        var right = Math.Min(image.Width - 1, left + U(280));
+        // Tall Maple Shine / Crow tips need the body under the icon for rolled OCR.
+        var bottom = Math.Min(image.Height - 1, Math.Max(icon.Bottom + U(220), top + U(320)));
         var text = image.InkRight(icon.Right, right, top + U(8), icon.Bottom - 1);
         right = Math.Min(right, Math.Max(icon.Right + U(60), text + U(18)));
         var bounds = new PixelRect(left, top, right - left, bottom - top);

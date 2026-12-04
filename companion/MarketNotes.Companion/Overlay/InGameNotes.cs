@@ -50,6 +50,7 @@ public sealed class InGameNotes : IDisposable
     private string? _shownItem;
     private string? _mapName;
     private int? _mapId;
+    private string? _enrichDetail;
 
     public InGameNotes(HoverMarket? market = null)
     {
@@ -421,31 +422,65 @@ public sealed class InGameNotes : IDisposable
 
         foreach (var band in HuntBands(width, height, cursorX, cursorY))
         {
-            if (band.Width < 80 || band.Height < 40) continue;
-            foreach (var scale in (ReadOnlySpan<int>)[1, 2])
+            if (TryHuntBand(bgra, width, height, stride, band, out found, out raw, out name))
             {
-                foreach (var loose in (ReadOnlySpan<bool>)[false, true])
-                {
-                    var ink = loose
-                        ? TooltipTitle.InkLoose(bgra, width, height, stride, band, scale)
-                        : TooltipTitle.Ink(bgra, width, height, stride, band, scale);
-                    var lines = WindowsOcr.ReadLines(ink.Bgra, ink.Width, ink.Height);
-                    var joined = string.Join("|", lines);
-                    var resolved = TooltipName.FromLines(lines);
-                    if (string.IsNullOrWhiteSpace(resolved)) continue;
-                    if (!PriceCatalog.TryExact(resolved, out _) && GearRolls.For(resolved).Count == 0) continue;
+                return true;
+            }
+        }
 
-                    raw = joined;
-                    name = resolved;
-                    var title = new PixelRect(
-                        band.X + 4,
-                        band.Y + 4,
-                        Math.Max(8, band.Width - 8),
-                        Math.Min(72, Math.Max(32, band.Height / 3)));
-                    var icon = new PixelRect(band.X + 8, band.Y + Math.Min(40, band.Height / 4), 48, 48);
-                    found = new ItemTooltipFinder.Hit(band, title, icon);
-                    return true;
-                }
+        // Full-sample title strips — Crow never landed in the small bands.
+        foreach (var strip in HuntStrips(width, height, cursorY))
+        {
+            if (TryHuntBand(bgra, width, height, stride, strip, out found, out raw, out name))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private static bool TryHuntBand(
+        byte[] bgra,
+        int width,
+        int height,
+        int stride,
+        PixelRect band,
+        out ItemTooltipFinder.Hit found,
+        out string? raw,
+        out string? name)
+    {
+        found = default;
+        raw = null;
+        name = null;
+        if (band.Width < 80 || band.Height < 36) return false;
+        foreach (var scale in (ReadOnlySpan<int>)[1, 2])
+        {
+            foreach (var loose in (ReadOnlySpan<bool>)[false, true])
+            {
+                var ink = loose
+                    ? TooltipTitle.InkLoose(bgra, width, height, stride, band, scale)
+                    : TooltipTitle.Ink(bgra, width, height, stride, band, scale);
+                var lines = WindowsOcr.ReadLines(ink.Bgra, ink.Width, ink.Height);
+                var joined = string.Join("|", lines);
+                var resolved = TooltipName.FromLines(lines);
+                if (string.IsNullOrWhiteSpace(resolved)) continue;
+                if (!PriceCatalog.TryExact(resolved, out _) && GearRolls.For(resolved).Count == 0) continue;
+
+                raw = joined;
+                name = resolved;
+                // Grow the synthetic tip so ReadRolledStats sees STATS rows under the title.
+                var tipW = Math.Clamp(Math.Max(band.Width, 340), 80, width - band.X);
+                var tipH = Math.Clamp(Math.Max(band.Height, 460), 80, height - band.Y);
+                var tip = new PixelRect(band.X, band.Y, tipW, tipH);
+                var title = new PixelRect(
+                    tip.X + 4,
+                    tip.Y + 4,
+                    Math.Max(8, tip.Width - 8),
+                    Math.Min(72, Math.Max(32, tip.Height / 5)));
+                var icon = new PixelRect(tip.X + 8, tip.Y + Math.Min(40, tip.Height / 5), 48, 48);
+                found = new ItemTooltipFinder.Hit(tip, title, icon);
+                return true;
             }
         }
 
@@ -455,11 +490,24 @@ public sealed class InGameNotes : IDisposable
     private static IEnumerable<PixelRect> HuntBands(int width, int height, int cursorX, int cursorY)
     {
         // Inventory tip may open right, left, or mostly above the slot.
-        yield return Band(width, height, cursorX + 8, cursorY - 220, 300, 280);
-        yield return Band(width, height, cursorX - 300, cursorY - 220, 300, 280);
-        yield return Band(width, height, cursorX - 160, cursorY - 320, 320, 300);
-        yield return Band(width, height, cursorX - 40, cursorY - 120, 240, 200);
-        yield return Band(width, height, cursorX - 200, cursorY - 80, 400, 220);
+        yield return Band(width, height, cursorX + 8, cursorY - 220, 340, 460);
+        yield return Band(width, height, cursorX - 340, cursorY - 220, 340, 460);
+        yield return Band(width, height, cursorX - 160, cursorY - 360, 360, 480);
+        yield return Band(width, height, cursorX - 40, cursorY - 140, 280, 400);
+        yield return Band(width, height, cursorX - 220, cursorY - 80, 440, 360);
+        yield return Band(width, height, cursorX - 100, cursorY - 500, 360, 520);
+    }
+
+    private static IEnumerable<PixelRect> HuntStrips(int width, int height, int cursorY)
+    {
+        // Horizontal title strips across the sample — catches Crow when the tip
+        // is far from the cursor bands.
+        var y0 = Math.Clamp(cursorY - 420, 0, Math.Max(0, height - 1));
+        var y1 = Math.Clamp(cursorY + 80, 0, height);
+        for (var y = y0; y + 70 < y1; y += 48)
+        {
+            yield return Band(width, height, 0, y, width, 90);
+        }
     }
 
     private static PixelRect Band(int width, int height, int x, int y, int w, int h)
@@ -793,8 +841,9 @@ public sealed class InGameNotes : IDisposable
             {
                 Stage = "enrich-empty",
                 OcrName = name,
+                Tip = _anchor is { } a ? $"{a.Width}x{a.Height}" : null,
                 Rolls = $"catalog={ranges.Count}",
-                Note = "keep average marks; no orange needles yet",
+                Note = _enrichDetail ?? "keep average marks; no orange needles yet",
             });
             return;
         }
@@ -826,30 +875,67 @@ public sealed class InGameNotes : IDisposable
     /// </summary>
     private IReadOnlyDictionary<string, int> ReadRolledStats()
     {
+        _enrichDetail = null;
         try
         {
-            if (_share == null || _anchor is not { } anchor || !WindowsOcr.IsAvailable) return EmptyRolled;
-            if (anchor.Width < 8 || anchor.Height < 8) return EmptyRolled;
-            if (!GameClientBounds.TryGet(_share, out var client)) return EmptyRolled;
-            var shot = HoverSample.Copy(_share, client, anchor.X, anchor.Y, anchor.Width, anchor.Height);
-            if (shot == null) return EmptyRolled;
+            if (_share == null || _anchor is not { } anchor || !WindowsOcr.IsAvailable)
+            {
+                _enrichDetail = "ocr-unavailable";
+                return EmptyRolled;
+            }
+
+            if (anchor.Width < 8 || anchor.Height < 8)
+            {
+                _enrichDetail = "anchor-too-small";
+                return EmptyRolled;
+            }
+
+            if (!GameClientBounds.TryGet(_share, out var client))
+            {
+                _enrichDetail = "no-client";
+                return EmptyRolled;
+            }
+
+            // Hunt tips were ~280×260 and missed lower STATS rows (enrich-empty).
+            var cropW = Math.Max(anchor.Width, 360);
+            var cropH = Math.Max(anchor.Height, 480);
+            var shot = HoverSample.Copy(_share, client, anchor.X, anchor.Y, cropW, cropH);
+            if (shot == null)
+            {
+                _enrichDetail = $"crop-miss {cropW}x{cropH}";
+                return EmptyRolled;
+            }
+
             var frame = shot.Value.Frame;
-            // Title OCR may use 2× for small icons; rolled digits are large enough at 1×.
-            const int scale = 1;
-            var ink = TooltipTitle.Ink(
-                frame.Bgra,
-                frame.Width,
-                frame.Height,
-                frame.Width * 4,
-                new PixelRect(0, 0, frame.Width, frame.Height),
-                scale);
-            return TooltipStats.FromLines(WindowsOcr.ReadLines(ink.Bgra, ink.Width, ink.Height));
+            var stride = frame.Width * 4;
+            var full = new PixelRect(0, 0, frame.Width, frame.Height);
+            // Strict ink first; loose recovers dim purple/orange tip text.
+            var ink = TooltipTitle.Ink(frame.Bgra, frame.Width, frame.Height, stride, full, 1);
+            var lines = WindowsOcr.ReadLines(ink.Bgra, ink.Width, ink.Height);
+            var rolled = TooltipStats.FromLines(lines);
+            if (rolled.Count > 0)
+            {
+                _enrichDetail = $"ok lines={lines.Count} crop={frame.Width}x{frame.Height}";
+                return rolled;
+            }
+
+            var loose = TooltipTitle.InkLoose(frame.Bgra, frame.Width, frame.Height, stride, full, 1);
+            var looseLines = WindowsOcr.ReadLines(loose.Bgra, loose.Width, loose.Height);
+            rolled = TooltipStats.FromLines(looseLines);
+            _enrichDetail = rolled.Count > 0
+                ? $"loose-ok lines={looseLines.Count} crop={frame.Width}x{frame.Height}"
+                : $"no-stat-lines strict={lines.Count} loose={looseLines.Count} crop={frame.Width}x{frame.Height} raw={TrimOcr(string.Join("|", looseLines.Count > 0 ? looseLines : lines), 80)}";
+            return rolled;
         }
-        catch
+        catch (Exception ex)
         {
+            _enrichDetail = "throw:" + ex.GetType().Name;
             return EmptyRolled;
         }
     }
+
+    private static string TrimOcr(string value, int max) =>
+        value.Length <= max ? value : value[..max] + "…";
 
     private static readonly IReadOnlyDictionary<string, int> EmptyRolled =
         new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);

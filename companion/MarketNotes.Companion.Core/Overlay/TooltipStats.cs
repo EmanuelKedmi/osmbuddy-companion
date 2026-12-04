@@ -12,8 +12,8 @@ public static class TooltipStats
 {
     private static readonly (string Pattern, string Label)[] Names =
     [
-        ("Weapon\\s*Attack|W\\.?\\s*ATK|PAD", "Weapon Attack"),
-        ("Magic\\s*Attack|M\\.?\\s*ATK|MAD", "Magic Attack"),
+        ("Weapon\\s*Att[a-z]{0,4}|W\\.?\\s*ATK|PAD", "Weapon Attack"),
+        ("Magic\\s*Att[a-z]{0,4}|M\\.?\\s*ATK|MAD", "Magic Attack"),
         ("Weapon\\s*Def(?:en[cs]e)?|W\\.?\\s*DEF|PDD", "Weapon Def"),
         ("Magic\\s*Def(?:en[cs]e)?|M\\.?\\s*DEF|MDD", "Magic Def"),
         ("Avoidability|Avoid|EVA", "Avoidability"),
@@ -33,8 +33,11 @@ public static class TooltipStats
         var found = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
         foreach (var raw in lines)
         {
-            if (!TryRead(raw, out var label, out var value)) continue;
-            found[label] = value;
+            // One OCR blob may hold several "STAT : n" pairs — take each.
+            foreach (var (label, value) in ReadAll(raw))
+            {
+                found[label] = value;
+            }
         }
 
         return found;
@@ -42,27 +45,38 @@ public static class TooltipStats
 
     public static bool TryRead(string? raw, out string label, out int value)
     {
-        label = "";
-        value = 0;
-        if (string.IsNullOrWhiteSpace(raw)) return false;
-        var line = raw.Trim();
-        foreach (var (pattern, name) in Names)
+        foreach (var pair in ReadAll(raw))
         {
-            var match = Regex.Match(
-                line,
-                $@"^(?:{pattern})\s*[:.]?\s*[+]?\s*(-?\d+)\s*$",
-                RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
-            if (!match.Success) continue;
-            if (!int.TryParse(match.Groups[1].Value, NumberStyles.Integer, CultureInfo.InvariantCulture, out value))
-            {
-                return false;
-            }
-
-            label = name;
+            label = pair.Label;
+            value = pair.Value;
             return true;
         }
 
+        label = "";
+        value = 0;
         return false;
+    }
+
+    private static IEnumerable<(string Label, int Value)> ReadAll(string? raw)
+    {
+        if (string.IsNullOrWhiteSpace(raw)) yield break;
+        var line = raw.Trim();
+        foreach (var (pattern, name) in Names)
+        {
+            // Substring match — OCR often glues rows or drops line breaks.
+            foreach (Match match in Regex.Matches(
+                line,
+                $@"(?:{pattern})\s*[:.]?\s*[+]?\s*(-?\d+)",
+                RegexOptions.IgnoreCase | RegexOptions.CultureInvariant))
+            {
+                if (!int.TryParse(match.Groups[1].Value, NumberStyles.Integer, CultureInfo.InvariantCulture, out var value))
+                {
+                    continue;
+                }
+
+                yield return (name, value);
+            }
+        }
     }
 
     /// <summary>
