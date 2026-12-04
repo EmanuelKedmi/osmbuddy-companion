@@ -20,8 +20,10 @@ public sealed class GearStatRow
     public int Average { get; init; }
     public int? Rolled { get; init; }
     public string? Delta { get; init; }
-    /// <summary>0 is min, 1 is max. 0.5 when the roll is unknown.</summary>
-    public double Needle { get; init; }
+    /// <summary>0 is min, 1 is max for the catalog average — always drawn as a muted mark.</summary>
+    public double AverageMark { get; init; }
+    /// <summary>0 is min, 1 is max for the OCR roll. Null until rolled OCR lands.</summary>
+    public double? Needle { get; init; }
 }
 
 public sealed class HoverLine
@@ -108,6 +110,8 @@ public static class HoverSections
             if (view != null) sections.Add(view);
         }
 
+        // Pricing / shops always Build when enabled, so an equip with STATS and
+        // no website listings still opens. Only an empty enable-set yields null.
         if (sections.Count == 0) return null;
         return new HoverCardView { ItemName = read.ItemName.Trim(), Sections = sections };
     }
@@ -122,14 +126,17 @@ public sealed class PriceTrendSection : IHoverSection
 
     public HoverSectionView Build(HoverRead read, bool expanded)
     {
+        // Always draw Pricing when the option is on — missing Discord/website
+        // listings must not suppress the card or STATS above it.
+        var label = string.IsNullOrWhiteSpace(read.Quote.Label) ? PriceQuote.Missing.Label : read.Quote.Label;
         var lines = new List<HoverLine>();
         if (read.Quote.Meso is long meso)
         {
-            lines.Add(new HoverLine { Text = $"{read.Quote.Label} · {HoverSections.Meso(meso)}", Emphasis = true });
+            lines.Add(new HoverLine { Text = $"{label} · {HoverSections.Meso(meso)}", Emphasis = true });
         }
         else
         {
-            lines.Add(new HoverLine { Text = read.Quote.Label });
+            lines.Add(new HoverLine { Text = label });
         }
 
         if (!string.IsNullOrWhiteSpace(read.MarketStatus))
@@ -244,17 +251,14 @@ public sealed class GearRollSection : IHoverSection
         {
             if (string.IsNullOrWhiteSpace(roll.Stat)) continue;
             var span = roll.Max - roll.Min;
-            double needle;
+            var averageMark = span <= 0 ? 0.5 : Math.Clamp((roll.Average - roll.Min) / (double)span, 0, 1);
+            double? needle = null;
             string? delta = null;
             if (roll.Rolled is int rolled)
             {
                 needle = span <= 0 ? 0.5 : Math.Clamp((rolled - roll.Min) / (double)span, 0, 1);
                 var gap = rolled - roll.Average;
                 if (gap != 0) delta = $"({(gap > 0 ? "+" : "")}{gap})";
-            }
-            else
-            {
-                needle = span <= 0 ? 0.5 : Math.Clamp((roll.Average - roll.Min) / (double)span, 0, 1);
             }
 
             rows.Add(new GearStatRow
@@ -264,6 +268,7 @@ public sealed class GearRollSection : IHoverSection
                 Average = roll.Average,
                 Rolled = roll.Rolled,
                 Delta = delta,
+                AverageMark = averageMark,
                 Needle = needle,
             });
         }

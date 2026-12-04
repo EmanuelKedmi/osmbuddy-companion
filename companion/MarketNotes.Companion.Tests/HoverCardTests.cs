@@ -157,11 +157,14 @@ public class HoverCardTests(ITestOutputHelper output)
         Assert.Equal(6, rolls.Stats[0].Average);
         Assert.Equal(8, rolls.Stats[0].Rolled);
         Assert.Equal("(+2)", rolls.Stats[0].Delta);
-        Assert.Equal(5 / 6d, rolls.Stats[0].Needle, 5);
+        Assert.Equal(5 / 6d, rolls.Stats[0].Needle!.Value, 5);
+        Assert.Equal(0.5, rolls.Stats[0].AverageMark, 5);
         Assert.Equal("DEX", rolls.Stats[1].Stat);
         Assert.Equal("1~4", rolls.Stats[1].Range);
         Assert.Null(rolls.Stats[1].Rolled);
         Assert.Null(rolls.Stats[1].Delta);
+        Assert.Null(rolls.Stats[1].Needle);
+        Assert.Equal(1 / 3d, rolls.Stats[1].AverageMark, 5);
 
         var wand = GearRolls.For("Maple Shine Wand");
         Assert.Contains(wand, roll => roll == new GearRoll("Magic Attack", 75, 80, 85));
@@ -177,7 +180,7 @@ public class HoverCardTests(ITestOutputHelper output)
         Assert.Equal("75~85", madRow.Range);
         Assert.Equal(80, madRow.Average);
         Assert.Equal("(-2)", madRow.Delta);
-        Assert.Equal(0.3, madRow.Needle, 5);
+        Assert.Equal(0.3, madRow.Needle!.Value, 5);
 
         var orientican = GearRolls.For("Blue Orientican");
         Assert.Contains(orientican, roll => roll == new GearRoll("STR", 0, 1, 2));
@@ -213,6 +216,51 @@ public class HoverCardTests(ITestOutputHelper output)
         Assert.Equal(1, rolled["Magic Def"]);
         Assert.Equal(78, rolled["Magic Attack"]);
         Assert.False(rolled.ContainsKey("HP"));
+        Assert.False(rolled.ContainsKey("INT")); // REQ LEV must not become a roll
+
+        // REQ INT / REQ STR are requirements, not rolled catalog stats.
+        var reqOnly = TooltipStats.FromLines(
+        [
+            "Maple Shine Wand",
+            "REQ LEV : 64",
+            "REQ INT : 128",
+            "REQ STR : 40",
+            "WEAPON ATTACK : 52",
+            "INT : 1",
+        ]);
+        Assert.Equal(52, reqOnly["Weapon Attack"]);
+        Assert.Equal(1, reqOnly["INT"]);
+        Assert.False(reqOnly.ContainsKey("STR"));
+
+        // Glued OCR / soft Attack spelling from tall-tip enrich.
+        var glued = TooltipStats.FromLines(["Weapon Attck : 52 Magic Attack : 80 Max HP : 95"]);
+        Assert.Equal(52, glued["Weapon Attack"]);
+        Assert.Equal(80, glued["Magic Attack"]);
+        Assert.Equal(95, glued["HP"]);
+
+        // Split label / value lines from tip-body OCR.
+        var split = TooltipStats.FromLines(["WEAPON ATTACK", ": 52", "MAGIC ATTACK", "80", "LUK :", "+3"]);
+        Assert.Equal(52, split["Weapon Attack"]);
+        Assert.Equal(80, split["Magic Attack"]);
+        Assert.Equal(3, split["LUK"]);
+
+        // Tall Maple Shine Wand tip — merge incomplete band OCRs (live: only MP).
+        var wand = GearRolls.For("Maple Shine Wand");
+        Assert.Equal(5, wand.Count);
+        var merged = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+        TooltipStats.MergeInto(merged, TooltipStats.FromLines(["MP : 91"]), wand);
+        TooltipStats.MergeInto(
+            merged,
+            TooltipStats.FromLines(["WEAPON ATTACK : 52", "MAGIC ATTACK : 80", "INT : 1", "Max HP : 100"]),
+            wand);
+        Assert.Equal(5, merged.Count);
+        Assert.Equal(52, merged["Weapon Attack"]);
+        Assert.Equal(80, merged["Magic Attack"]);
+        Assert.Equal(1, merged["INT"]);
+        Assert.Equal(100, merged["HP"]);
+        Assert.Equal(91, merged["MP"]);
+        var applied = TooltipStats.Apply(wand, merged);
+        Assert.All(applied, row => Assert.NotNull(row.Rolled));
     }
 
     [Fact]
@@ -315,6 +363,29 @@ public class HoverCardTests(ITestOutputHelper output)
         Assert.Equal("Speed Potion", TooltipName.FromLines(["Speed Potion"]));
         Assert.Equal("Scroll for Claw for ATT 60%", TooltipName.FromLines(["CATEGORY : OVERALL", "Scroll for Claw for ATT 60%"]));
         Assert.Null(TooltipName.FromLines(["(OCR failed: IOException)"]));
+
+        // Live 04a91df navy-chrome junk must not settle to “Khan”.
+        Assert.Equal("Maple Shine Wand", TooltipName.FromLines(["Maole f"]));
+        Assert.Equal("Maple Shine Wand", TooltipName.FromLines(["__M@Dle S"]));
+        Assert.Equal("Golden Crow", TooltipName.FromLines(["GoIden Crow"]));
+        Assert.Equal("Golden Crow", TooltipName.FromLines(["Golden Crow"]));
+        Assert.Equal("Golden Crow", TooltipName.FromLines(["Crow"]));
+        Assert.Equal("Golden Crow", TooltipName.FromLines(["Cr0w"]));
+        Assert.False(TooltipName.LooksLike("Maole f", "Khan"));
+        Assert.False(TooltipName.LooksLike("__M@Dle S", "Khanjar"));
+        // Short / distant recover stays raw (NameHold will not instant-trust it).
+        Assert.Equal("Khan", TooltipName.FromLines(["Khan"]));
+
+        // Live 82192bb: battle HUD must not become an item title.
+        Assert.Null(TooltipName.FromLines(["Mob:", "Exp:", "Meso:"]));
+        Assert.Null(TooltipName.FromLines(["Mobi", "Expt"]));
+        Assert.True(TooltipName.IsBattleChrome("Mob: 263 (5/m)"));
+        Assert.True(TooltipName.IsBattleChrome("Meso"));
+        Assert.False(TooltipName.CanBindItem("Mobi"));
+        Assert.False(TooltipName.CanBindItem("Exp:"));
+        Assert.True(TooltipName.CanBindItem("Maple Shine Wand"));
+        Assert.True(TooltipName.CanBindItem("Golden Crow"));
+        Assert.Equal("Maple Shine Wand", TooltipName.FromLines(["Mob:", "Maole Shine Wand"]));
     }
 
     [Fact]
@@ -387,15 +458,23 @@ public class HoverCardTests(ITestOutputHelper output)
         Assert.Equal("Diamond Ore", hold.Ready(2, frame: 4, Read));
         Assert.Equal(2, reads);
 
+        // Catalog / equip names settle on the first read (Crow/Wand path).
         var flicker = new NameHold();
-        Assert.Null(flicker.Ready(1, frame: 1, () => "Diamond Ore"));
+        Assert.Equal("Diamond Ore", flicker.Ready(1, frame: 1, () => "Diamond Ore"));
         Assert.Equal("Diamond Ore", flicker.Ready(2, frame: 2, () => "Diamond Ore"));
         Assert.Equal("Diamond Ore", flicker.Ready(3, frame: 3, () => null));
 
         var retry = new NameHold();
         Assert.Null(retry.Ready(1, frame: 1, () => null));
-        Assert.Null(retry.Ready(1, frame: 2, () => "Diamond Ore"));
+        Assert.Equal("Diamond Ore", retry.Ready(1, frame: 2, () => "Diamond Ore"));
         Assert.Equal("Diamond Ore", retry.Ready(1, frame: 3, () => null));
+
+        foreach (var equip in new[] { "Golden Crow", "Maple Shine Wand" })
+        {
+            var fast = new NameHold();
+            Assert.Equal(equip, fast.Ready(10, frame: 1, () => equip));
+            Assert.True(GearRolls.For(equip).Count > 0);
+        }
     }
 
     private static HoverRead ReadWithShop() => new()
@@ -457,4 +536,56 @@ public class HoverCardTests(ITestOutputHelper output)
         return (pixels, width, height);
     }
 #pragma warning restore CA1416
+
+    [Fact]
+    public void Equip_card_opens_with_stats_when_market_listings_are_empty()
+    {
+        foreach (var name in new[] { "Golden Crow", "Maple Shine Wand" })
+        {
+            var rolls = GearRolls.For(name);
+            Assert.True(rolls.Count > 0, name + " should have catalog rolls");
+            var read = new HoverRead
+            {
+                ItemName = name,
+                Quote = PriceCatalog.Lookup(name),
+                Rolls = rolls,
+                ListingPrices = [],
+                SalePrices = [],
+                Trend = [],
+                Shops = [],
+                MarketStatus = null,
+            };
+            var card = HoverSections.Compose(read, _ => true, _ => false);
+            Assert.NotNull(card);
+            Assert.Contains(card!.Sections, section => section.Id == "gear-rolls");
+            Assert.Contains(card.Sections, section => section.Id == "price-trend");
+            var stats = Assert.Single(card.Sections, section => section.Id == "gear-rolls");
+            Assert.All(stats.Stats, row =>
+            {
+                Assert.Null(row.Rolled);
+                Assert.Null(row.Needle);
+            });
+            var pricing = Assert.Single(card.Sections, section => section.Id == "price-trend");
+            Assert.Contains(
+                pricing.Lines,
+                line => line.Text.Contains("none yet", StringComparison.Ordinal)
+                    || line.Text.Contains("NPC", StringComparison.Ordinal)
+                    || line.Text.Contains("No listed", StringComparison.Ordinal)
+                    || line.Text.Contains("database", StringComparison.Ordinal));
+        }
+    }
+
+    [Fact]
+    public void Card_still_opens_when_only_stats_enabled_and_quote_is_missing()
+    {
+        var rolls = GearRolls.For("Maple Shine Wand");
+        var card = HoverSections.Compose(new HoverRead
+        {
+            ItemName = "Maple Shine Wand",
+            Quote = PriceQuote.Missing,
+            Rolls = rolls,
+        }, id => id == "gear-rolls", _ => false);
+        Assert.NotNull(card);
+        Assert.Equal(["gear-rolls"], card!.Sections.Select(section => section.Id));
+    }
 }

@@ -13,7 +13,25 @@ public static class TooltipTitle
 
     public readonly record struct InkImage(byte[] Bgra, int Width, int Height);
 
-    public static InkImage Ink(byte[] bgra, int width, int height, int stride, PixelRect title, int scale)
+    public static InkImage Ink(byte[] bgra, int width, int height, int stride, PixelRect title, int scale) =>
+        InkAt(bgra, width, height, stride, title, scale, sumMin: 390, channelMin: 190);
+
+    /// <summary>
+    /// Softer brightness cut for ocr-hunt (dimmer purple/orange titles like
+    /// Golden Crow that the strict ink pass drops).
+    /// </summary>
+    public static InkImage InkLoose(byte[] bgra, int width, int height, int stride, PixelRect title, int scale) =>
+        InkAt(bgra, width, height, stride, title, scale, sumMin: 280, channelMin: 140);
+
+    private static InkImage InkAt(
+        byte[] bgra,
+        int width,
+        int height,
+        int stride,
+        PixelRect title,
+        int scale,
+        int sumMin,
+        int channelMin)
     {
         scale = Math.Clamp(scale, 1, 4);
         var x0 = Math.Clamp(title.X, 0, width);
@@ -30,7 +48,7 @@ public static class TooltipTitle
             {
                 var i = y * stride + x * 4;
                 int b = bgra[i], g = bgra[i + 1], r = bgra[i + 2];
-                if (r + g + b < 390 && Math.Max(r, Math.Max(g, b)) < 190) continue;
+                if (r + g + b < sumMin && Math.Max(r, Math.Max(g, b)) < channelMin) continue;
                 for (var dy = 0; dy < scale; dy++)
                 {
                     var row = (Pad + (y - y0) * scale + dy) * outWidth;

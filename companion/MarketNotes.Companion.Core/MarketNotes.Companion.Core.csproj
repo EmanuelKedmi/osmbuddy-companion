@@ -14,6 +14,7 @@
     <Content Include="..\..\data\fm-maps.json" Link="fixtures\fm-maps.json" CopyToOutputDirectory="PreserveNewest" />
     <Content Include="..\..\data\osm-market-prices.json" Link="fixtures\osm-market-prices.json" CopyToOutputDirectory="PreserveNewest" />
     <Content Include="..\..\data\catalog.json" Link="fixtures\catalog.json" CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="..\..\data\extra-maps.json" Link="fixtures\extra-maps.json" CopyToOutputDirectory="PreserveNewest" />
     <Content Include="..\..\data\item-aliases.json" Link="fixtures\item-aliases.json" CopyToOutputDirectory="PreserveNewest" />
     <Content Include="..\..\data\equipment.json" Link="fixtures\equipment.json" CopyToOutputDirectory="PreserveNewest" />
     <Content Include="..\..\data\fixtures\fm-shop.json" Link="fixtures\fm-shop.json" CopyToOutputDirectory="PreserveNewest" />
