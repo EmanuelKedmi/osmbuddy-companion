@@ -318,6 +318,16 @@ public class HoverCardTests(ITestOutputHelper output)
         Assert.Equal("Speed Potion", TooltipName.FromLines(["Speed Potion"]));
         Assert.Equal("Scroll for Claw for ATT 60%", TooltipName.FromLines(["CATEGORY : OVERALL", "Scroll for Claw for ATT 60%"]));
         Assert.Null(TooltipName.FromLines(["(OCR failed: IOException)"]));
+
+        // Live 04a91df navy-chrome junk must not settle to “Khan”.
+        Assert.Equal("Maple Shine Wand", TooltipName.FromLines(["Maole f"]));
+        Assert.Equal("Maple Shine Wand", TooltipName.FromLines(["__M@Dle S"]));
+        Assert.Equal("Golden Crow", TooltipName.FromLines(["GoIden Crow"]));
+        Assert.Equal("Golden Crow", TooltipName.FromLines(["Golden Crow"]));
+        Assert.False(TooltipName.LooksLike("Maole f", "Khan"));
+        Assert.False(TooltipName.LooksLike("__M@Dle S", "Khanjar"));
+        // Short / distant recover stays raw (NameHold will not instant-trust it).
+        Assert.Equal("Khan", TooltipName.FromLines(["Khan"]));
     }
 
     [Fact]

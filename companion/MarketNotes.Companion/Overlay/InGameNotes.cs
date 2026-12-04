@@ -339,7 +339,24 @@ public sealed class InGameNotes : IDisposable
         var localX = cursorX - shot.Value.OriginX;
         var localY = cursorY - shot.Value.OriginY;
         var probe = ItemTooltipFinder.Probe(frame.Bgra, frame.Width, frame.Height, stride, localX, localY);
-        if (probe.Hit is not { } found)
+        ItemTooltipFinder.Hit found;
+        if (probe.Hit is { } hit)
+        {
+            found = hit;
+        }
+        else if (TryOcrHuntTip(frame.Bgra, frame.Width, frame.Height, stride, localX, localY, out found, out var huntRaw, out var huntName))
+        {
+            probe = new ItemTooltipFinder.ProbeResult(found, "ocr-hunt", probe.PaleRuns, probe.Icons, probe.Boxed, huntName ?? "-");
+            TraceHover(new NotesHoverTrace
+            {
+                Stage = "ocr-hunt",
+                Find = "ocr-hunt",
+                Tip = $"{found.Bounds.Width}x{found.Bounds.Height}",
+                OcrRaw = huntRaw,
+                OcrName = huntName,
+            });
+        }
+        else
         {
             TraceHover(new NotesHoverTrace
             {
@@ -368,6 +385,48 @@ public sealed class InGameNotes : IDisposable
             var read = ReadTooltipName(frame.Bgra, frame.Width, frame.Height, stride, titleRect, tipBounds, scale, out ocrRaw);
             return read;
         }), probe, found, ocrRaw);
+    }
+
+    /// <summary>
+    /// When pale/navy Find misses (Golden Crow live), OCR a band beside the
+    /// cursor for an equip title and synthesize a tip rect so BindCard can run.
+    /// </summary>
+    private static bool TryOcrHuntTip(
+        byte[] bgra,
+        int width,
+        int height,
+        int stride,
+        int cursorX,
+        int cursorY,
+        out ItemTooltipFinder.Hit found,
+        out string? raw,
+        out string? name)
+    {
+        found = default;
+        raw = null;
+        name = null;
+        if (!WindowsOcr.IsAvailable) return false;
+
+        // Tip usually opens to the right / above the inventory slot.
+        var band = new PixelRect(
+            Math.Clamp(cursorX + 8, 0, Math.Max(0, width - 200)),
+            Math.Clamp(cursorY - 220, 0, Math.Max(0, height - 80)),
+            Math.Min(280, width - Math.Clamp(cursorX + 8, 0, width)),
+            Math.Min(260, height - Math.Clamp(cursorY - 220, 0, height)));
+        if (band.Width < 80 || band.Height < 40) return false;
+
+        var ink = TooltipTitle.Ink(bgra, width, height, stride, band, 1);
+        var lines = WindowsOcr.ReadLines(ink.Bgra, ink.Width, ink.Height);
+        raw = string.Join("|", lines);
+        name = TooltipName.FromLines(lines);
+        if (string.IsNullOrWhiteSpace(name)) return false;
+        if (!PriceCatalog.TryExact(name, out _) && GearRolls.For(name).Count == 0) return false;
+
+        var bounds = band;
+        var title = new PixelRect(band.X + 4, band.Y + 4, Math.Max(8, band.Width - 8), Math.Min(40, band.Height / 3));
+        var icon = new PixelRect(band.X + 8, band.Y + 36, 48, 48);
+        found = new ItemTooltipFinder.Hit(bounds, title, icon);
+        return true;
     }
 
     /// <summary>

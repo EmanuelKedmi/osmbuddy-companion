@@ -56,11 +56,16 @@ public sealed class NameHold
     }
 
     /// <summary>
-    /// Exact catalog names and equips with roll ranges settle immediately —
-    /// waiting a second OCR sample is what left Crow/Wand on “Reading…”.
+    /// Multi-word / long exact catalog names settle immediately. Short single
+    /// tokens like “Khan” must confirm — tip-chrome OCR was settling those and
+    /// opening Pricing-only cards for Maple Shine Wand.
     /// </summary>
-    private static bool CanTrustFirstRead(string name) =>
-        PriceCatalog.TryExact(name, out _) || GearRolls.For(name).Count > 0;
+    private static bool CanTrustFirstRead(string name)
+    {
+        if (!PriceCatalog.TryExact(name, out _)) return false;
+        if (name.Contains(' ', StringComparison.Ordinal)) return true;
+        return name.Length >= 10 && GearRolls.For(name).Count > 0;
+    }
 
     public void Reset()
     {

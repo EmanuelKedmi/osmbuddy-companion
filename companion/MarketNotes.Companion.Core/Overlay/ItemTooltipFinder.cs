@@ -177,12 +177,19 @@ public static class ItemTooltipFinder
 
         var panelW = right - left + 1;
         var panelH = bottom - top + 1;
-        if (panelW < 80 || panelH < 70)
+        // Live 04a91df: ~100×71 navy blobs OCR as junk and settle wrong names.
+        // Real item tips are much larger (icon + title + stats).
+        if (panelW < 160 || panelH < 120)
         {
             return new ProbeResult(null, "navy-chrome", 0, 0, 0, $"panel-too-small {panelW}x{panelH}");
         }
 
-        // Pale icon inside the navy panel (upper portion).
+        if (panelW < panelH * 0.45 || panelH < panelW * 0.35)
+        {
+            return new ProbeResult(null, "navy-chrome", 0, 0, 0, $"panel-aspect {panelW}x{panelH}");
+        }
+
+        // Pale icon required — never return a navy AABB alone (false inventory chrome).
         var scanBottom = Math.Min(bottom, top + Math.Max(90, panelH / 2));
         var inner = ScanPale(image, left, right, top, scanBottom, cursorX, cursorY, strict: false);
         if (inner.Hit != null)
@@ -194,12 +201,7 @@ public static class ItemTooltipFinder
             };
         }
 
-        // No pale icon — still return the navy panel as a tip so title OCR can run.
-        var bounds = new PixelRect(left, top, panelW, panelH);
-        var title = new PixelRect(left + 8, top + 8, Math.Max(8, panelW - 16), Math.Min(48, Math.Max(12, panelH / 5)));
-        var icon = new PixelRect(left + 12, top + 36, Math.Min(64, panelW / 4), Math.Min(64, panelH / 4));
-        var hit = new Hit(bounds, title, icon);
-        return new ProbeResult(hit, "navy-chrome", 0, 0, 0, $"panel-only {left},{top},{panelW}x{panelH}");
+        return new ProbeResult(null, "navy-chrome", inner.PaleRuns, inner.Icons, inner.Boxed, $"no-pale-in-panel {panelW}x{panelH}");
     }
 
     private static long DistToRect(int cx, int cy, PixelRect r)
