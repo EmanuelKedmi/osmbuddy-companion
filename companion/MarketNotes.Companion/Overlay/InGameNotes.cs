@@ -810,9 +810,11 @@ public sealed class InGameNotes : IDisposable
 
         if (ranges.Count == 0 || !WindowsOcr.IsAvailable) return;
         var expected = name;
+        // Let the tip finish painting, then OCR rolls (immediate Background was
+        // enrich-empty on Crow/Wand while avg marks showed).
         _timer.Dispatcher.BeginInvoke(
-            () => EnrichRolledStats(expected, ranges),
-            DispatcherPriority.Background);
+            () => EnrichRolledStats(expected, ranges, attempt: 0),
+            DispatcherPriority.ApplicationIdle);
     }
 
     private bool ShowHoverCard(string name, IReadOnlyList<GearRoll> rolls, string stage = "show")
@@ -883,7 +885,7 @@ public sealed class InGameNotes : IDisposable
         }
     }
 
-    private void EnrichRolledStats(string name, IReadOnlyList<GearRoll> ranges)
+    private void EnrichRolledStats(string name, IReadOnlyList<GearRoll> ranges, int attempt)
     {
         if (_disposed
             || !string.Equals(_title, name, StringComparison.Ordinal)
@@ -895,10 +897,12 @@ public sealed class InGameNotes : IDisposable
             {
                 Stage = "enrich-skip",
                 OcrName = name,
-                Note = $"title={_title} shown={_shownItem} anchor={_anchor != null}",
+                Note = $"title={_title} shown={_shownItem} anchor={_anchor != null} try={attempt}",
             });
             return;
         }
+
+        TryRefineAnchorForEnrich();
 
         IReadOnlyDictionary<string, int> rolled;
         try
@@ -925,8 +929,20 @@ public sealed class InGameNotes : IDisposable
                 OcrName = name,
                 Tip = _anchor is { } a ? $"{a.Width}x{a.Height}" : null,
                 Rolls = $"catalog={ranges.Count}",
-                Note = _enrichDetail ?? "keep average marks; no orange needles yet",
+                Note = $"try={attempt};{_enrichDetail ?? "keep average marks"}",
             });
+            // One delayed retry — tip body often lands a frame after title OCR.
+            if (attempt < 1)
+            {
+                var delay = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(180) };
+                delay.Tick += (_, _) =>
+                {
+                    delay.Stop();
+                    EnrichRolledStats(name, ranges, attempt + 1);
+                };
+                delay.Start();
+            }
+
             return;
         }
 
@@ -944,16 +960,40 @@ public sealed class InGameNotes : IDisposable
             Rolls = string.Join(",", rolled.Select(pair => $"{pair.Key}={pair.Value}")),
             Needles = string.Join(",", withRoll.Select(roll =>
                 roll.Rolled is int value ? $"{roll.Stat}:{value}" : $"{roll.Stat}:-")),
+            Note = _enrichDetail,
         });
         // Refresh needles in place; never Conceal if this rebuild fails.
         _ = ShowHoverCard(name, withRoll, stage: "enrich-show");
     }
 
     /// <summary>
+    /// Prefer a real pale tip box over a synthetic ocr-hunt band so rolled OCR
+    /// sees STATS rows (hunt crops were a common enrich-empty cause).
+    /// </summary>
+    private void TryRefineAnchorForEnrich()
+    {
+        if (_share == null || !GameClientBounds.TryGet(_share, out var client)) return;
+        var sampleX = _hitCursorX - ItemTooltipFinder.SearchSide;
+        var sampleY = _hitCursorY - ItemTooltipFinder.SearchUp;
+        var sampleW = ItemTooltipFinder.SearchSide * 2;
+        var sampleH = ItemTooltipFinder.SearchUp + ItemTooltipFinder.SearchDown;
+        var shot = HoverSample.Copy(_share, client, sampleX, sampleY, sampleW, sampleH);
+        if (shot == null) return;
+        var frame = shot.Value.Frame;
+        var stride = frame.Width * 4;
+        var localX = _hitCursorX - shot.Value.OriginX;
+        var localY = _hitCursorY - shot.Value.OriginY;
+        var probe = ItemTooltipFinder.Probe(frame.Bgra, frame.Width, frame.Height, stride, localX, localY);
+        if (probe.Hit is not { } hit) return;
+        if (probe.Method is not ("pale-strict" or "pale-relaxed" or "pale-loose" or "navy-chrome")) return;
+        _anchor = Shift(hit.Bounds, shot.Value.OriginX, shot.Value.OriginY);
+        _titleAt = Shift(hit.Title, shot.Value.OriginX, shot.Value.OriginY);
+    }
+
+    /// <summary>
     /// Read the rolled numbers off the client's tooltip body. Empty when OCR
-    /// is off or the pixels cannot be copied. Always inks at 1× so tall equips
-    /// stay OCR-able without huge allocations. Catalog STATS still show without
-    /// these numbers; the orange needle appears only after a real roll is read.
+    /// is off or the pixels cannot be copied. Tries tip body crops + 1×/2× ink
+    /// so tall equips and ocr-hunt anchors still yield orange needles.
     /// </summary>
     private IReadOnlyDictionary<string, int> ReadRolledStats()
     {
@@ -978,10 +1018,21 @@ public sealed class InGameNotes : IDisposable
                 return EmptyRolled;
             }
 
-            // Hunt tips were ~280×260 and missed lower STATS rows (enrich-empty).
-            var cropW = Math.Max(anchor.Width, 360);
-            var cropH = Math.Max(anchor.Height, 480);
+            var cropW = Math.Max(anchor.Width, 380);
+            var cropH = Math.Max(anchor.Height, 520);
             var shot = HoverSample.Copy(_share, client, anchor.X, anchor.Y, cropW, cropH);
+            if (shot == null)
+            {
+                // Fall back: sample beside the cursor (hunt tip may be mis-anchored).
+                shot = HoverSample.Copy(
+                    _share,
+                    client,
+                    _hitCursorX - 40,
+                    _hitCursorY - 360,
+                    400,
+                    520);
+            }
+
             if (shot == null)
             {
                 _enrichDetail = $"crop-miss {cropW}x{cropH}";
@@ -990,29 +1041,52 @@ public sealed class InGameNotes : IDisposable
 
             var frame = shot.Value.Frame;
             var stride = frame.Width * 4;
-            var full = new PixelRect(0, 0, frame.Width, frame.Height);
-            // Strict ink first; loose recovers dim purple/orange tip text.
-            var ink = TooltipTitle.Ink(frame.Bgra, frame.Width, frame.Height, stride, full, 1);
-            var lines = WindowsOcr.ReadLines(ink.Bgra, ink.Width, ink.Height);
-            var rolled = TooltipStats.FromLines(lines);
-            if (rolled.Count > 0)
+            string? bestRaw = null;
+            foreach (var region in TipBodyRegions(frame.Width, frame.Height))
             {
-                _enrichDetail = $"ok lines={lines.Count} crop={frame.Width}x{frame.Height}";
-                return rolled;
+                foreach (var scale in (ReadOnlySpan<int>)[1, 2])
+                {
+                    foreach (var loose in (ReadOnlySpan<bool>)[false, true])
+                    {
+                        var ink = loose
+                            ? TooltipTitle.InkLoose(frame.Bgra, frame.Width, frame.Height, stride, region, scale)
+                            : TooltipTitle.Ink(frame.Bgra, frame.Width, frame.Height, stride, region, scale);
+                        var lines = WindowsOcr.ReadLines(ink.Bgra, ink.Width, ink.Height);
+                        if (lines.Count > 0) bestRaw ??= string.Join("|", lines);
+                        var rolled = TooltipStats.FromLines(lines);
+                        if (rolled.Count == 0) continue;
+                        _enrichDetail =
+                            $"ok scale={scale} loose={loose} body={region.Width}x{region.Height} lines={lines.Count} crop={frame.Width}x{frame.Height}";
+                        return rolled;
+                    }
+                }
             }
 
-            var loose = TooltipTitle.InkLoose(frame.Bgra, frame.Width, frame.Height, stride, full, 1);
-            var looseLines = WindowsOcr.ReadLines(loose.Bgra, loose.Width, loose.Height);
-            rolled = TooltipStats.FromLines(looseLines);
-            _enrichDetail = rolled.Count > 0
-                ? $"loose-ok lines={looseLines.Count} crop={frame.Width}x{frame.Height}"
-                : $"no-stat-lines strict={lines.Count} loose={looseLines.Count} crop={frame.Width}x{frame.Height} raw={TrimOcr(string.Join("|", looseLines.Count > 0 ? looseLines : lines), 80)}";
-            return rolled;
+            _enrichDetail =
+                $"no-stat-lines crop={frame.Width}x{frame.Height} raw={TrimOcr(bestRaw ?? "", 100)}";
+            return EmptyRolled;
         }
         catch (Exception ex)
         {
             _enrichDetail = "throw:" + ex.GetType().Name;
             return EmptyRolled;
+        }
+    }
+
+    /// <summary>Full tip, then body under the title (skip icon/title noise).</summary>
+    private static IEnumerable<PixelRect> TipBodyRegions(int width, int height)
+    {
+        yield return new PixelRect(0, 0, width, height);
+        var top = Math.Min(height / 5, 70);
+        if (height - top >= 48)
+        {
+            yield return new PixelRect(0, top, width, height - top);
+        }
+
+        var mid = Math.Min(height / 3, 110);
+        if (height - mid >= 48)
+        {
+            yield return new PixelRect(0, mid, width, height - mid);
         }
     }
 

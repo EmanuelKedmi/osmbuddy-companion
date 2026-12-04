@@ -222,6 +222,12 @@ public class HoverCardTests(ITestOutputHelper output)
         Assert.Equal(52, glued["Weapon Attack"]);
         Assert.Equal(80, glued["Magic Attack"]);
         Assert.Equal(95, glued["HP"]);
+
+        // Split label / value lines from tip-body OCR.
+        var split = TooltipStats.FromLines(["WEAPON ATTACK", ": 52", "MAGIC ATTACK", "80", "LUK :", "+3"]);
+        Assert.Equal(52, split["Weapon Attack"]);
+        Assert.Equal(80, split["Magic Attack"]);
+        Assert.Equal(3, split["LUK"]);
     }
 
     [Fact]

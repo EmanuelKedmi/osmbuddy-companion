@@ -30,14 +30,21 @@ public static class TooltipStats
 
     public static IReadOnlyDictionary<string, int> FromLines(IEnumerable<string> lines)
     {
+        var list = lines as IList<string> ?? lines.ToList();
         var found = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
-        foreach (var raw in lines)
+        for (var i = 0; i < list.Count; i++)
         {
-            // One OCR blob may hold several "STAT : n" pairs — take each.
-            foreach (var (label, value) in ReadAll(raw))
+            foreach (var (label, value) in ReadAll(list[i]))
             {
                 found[label] = value;
             }
+
+            // OCR often splits "WEAPON ATTACK" / ": 52" across lines.
+            if (i + 1 >= list.Count) continue;
+            if (!TryLabelOnly(list[i], out var lone)) continue;
+            if (!TryValueOnly(list[i + 1], out var number)) continue;
+            found[lone] = number;
+            i++;
         }
 
         return found;
@@ -63,7 +70,6 @@ public static class TooltipStats
         var line = raw.Trim();
         foreach (var (pattern, name) in Names)
         {
-            // Substring match — OCR often glues rows or drops line breaks.
             foreach (Match match in Regex.Matches(
                 line,
                 $@"(?:{pattern})\s*[:.]?\s*[+]?\s*(-?\d+)",
@@ -77,6 +83,40 @@ public static class TooltipStats
                 yield return (name, value);
             }
         }
+    }
+
+    private static bool TryLabelOnly(string? raw, out string label)
+    {
+        label = "";
+        if (string.IsNullOrWhiteSpace(raw)) return false;
+        var line = raw.Trim();
+        // Must not already carry a number — that was handled by ReadAll.
+        if (Regex.IsMatch(line, @"\d", RegexOptions.CultureInvariant)) return false;
+        foreach (var (pattern, name) in Names)
+        {
+            if (Regex.IsMatch(
+                line,
+                $@"^(?:{pattern})\s*[:.]?\s*$",
+                RegexOptions.IgnoreCase | RegexOptions.CultureInvariant))
+            {
+                label = name;
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private static bool TryValueOnly(string? raw, out int value)
+    {
+        value = 0;
+        if (string.IsNullOrWhiteSpace(raw)) return false;
+        var match = Regex.Match(
+            raw.Trim(),
+            @"^[:.]?\s*[+]?\s*(-?\d+)\s*$",
+            RegexOptions.CultureInvariant);
+        if (!match.Success) return false;
+        return int.TryParse(match.Groups[1].Value, NumberStyles.Integer, CultureInfo.InvariantCulture, out value);
     }
 
     /// <summary>
