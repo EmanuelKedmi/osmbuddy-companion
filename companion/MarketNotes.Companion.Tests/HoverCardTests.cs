@@ -216,6 +216,21 @@ public class HoverCardTests(ITestOutputHelper output)
         Assert.Equal(1, rolled["Magic Def"]);
         Assert.Equal(78, rolled["Magic Attack"]);
         Assert.False(rolled.ContainsKey("HP"));
+        Assert.False(rolled.ContainsKey("INT")); // REQ LEV must not become a roll
+
+        // REQ INT / REQ STR are requirements, not rolled catalog stats.
+        var reqOnly = TooltipStats.FromLines(
+        [
+            "Maple Shine Wand",
+            "REQ LEV : 64",
+            "REQ INT : 128",
+            "REQ STR : 40",
+            "WEAPON ATTACK : 52",
+            "INT : 1",
+        ]);
+        Assert.Equal(52, reqOnly["Weapon Attack"]);
+        Assert.Equal(1, reqOnly["INT"]);
+        Assert.False(reqOnly.ContainsKey("STR"));
 
         // Glued OCR / soft Attack spelling from tall-tip enrich.
         var glued = TooltipStats.FromLines(["Weapon Attck : 52 Magic Attack : 80 Max HP : 95"]);

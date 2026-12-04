@@ -51,6 +51,11 @@ public sealed class InGameNotes : IDisposable
     private string? _mapName;
     private int? _mapId;
     private string? _enrichDetail;
+    /// <summary>
+    /// Settled via ocr-hunt — enrich must OCR that tip rect, never a later
+    /// pale-loose battle HUD (live 8a31600: 340x460 → 617x761 → MP-only).
+    /// </summary>
+    private bool _pinEnrichTip;
 
     public InGameNotes(HoverMarket? market = null)
     {
@@ -420,6 +425,7 @@ public sealed class InGameNotes : IDisposable
         _hitCursorY = cursorY;
         _anchor = Shift(found.Bounds, shot.Value.OriginX, shot.Value.OriginY);
         _titleAt = Shift(found.Title, shot.Value.OriginX, shot.Value.OriginY);
+        _pinEnrichTip = fromHunt;
         _inkScale = found.Icon.Width < 96 ? 2 : 1;
         var hash = TooltipTitle.Hash(frame.Bgra, frame.Width, frame.Height, stride, found.Title);
         _titleHash = hash;
@@ -735,6 +741,7 @@ public sealed class InGameNotes : IDisposable
         _anchor = null;
         _titleAt = null;
         _titleHash = null;
+        _pinEnrichTip = false;
         _misses = 0;
         _names.Reset();
         _title = null;
@@ -902,7 +909,9 @@ public sealed class InGameNotes : IDisposable
             return;
         }
 
-        TryRefineAnchorForEnrich();
+        // ocr-hunt settle already has the tip box — refining latches battle HUD
+        // (live 8a31600 enrich crop 617x761 → MP-only needles).
+        if (!_pinEnrichTip) TryRefineAnchorForEnrich();
 
         IReadOnlyDictionary<string, int> rolled;
         try
@@ -968,12 +977,13 @@ public sealed class InGameNotes : IDisposable
     }
 
     /// <summary>
-    /// Prefer a real pale tip box over a synthetic ocr-hunt band so rolled OCR
-    /// sees STATS rows (hunt crops were a common enrich-empty cause).
+    /// Prefer a real pale tip box over a synthetic band — but never pale-loose /
+    /// navy-chrome (battle HUD) and never a box much larger than the settle tip.
     /// </summary>
     private void TryRefineAnchorForEnrich()
     {
         if (_share == null || !GameClientBounds.TryGet(_share, out var client)) return;
+        if (_anchor is not { } settle) return;
         var sampleX = _hitCursorX - ItemTooltipFinder.SearchSide;
         var sampleY = _hitCursorY - ItemTooltipFinder.SearchUp;
         var sampleW = ItemTooltipFinder.SearchSide * 2;
@@ -986,8 +996,15 @@ public sealed class InGameNotes : IDisposable
         var localY = _hitCursorY - shot.Value.OriginY;
         var probe = ItemTooltipFinder.Probe(frame.Bgra, frame.Width, frame.Height, stride, localX, localY);
         if (probe.Hit is not { } hit) return;
-        if (probe.Method is not ("pale-strict" or "pale-relaxed" or "pale-loose" or "navy-chrome")) return;
-        _anchor = Shift(hit.Bounds, shot.Value.OriginX, shot.Value.OriginY);
+        // pale-loose / navy often latch the battle analysis panel (617x761).
+        if (probe.Method is not ("pale-strict" or "pale-relaxed")) return;
+        var next = Shift(hit.Bounds, shot.Value.OriginX, shot.Value.OriginY);
+        var settleArea = Math.Max(1, settle.Width * settle.Height);
+        var nextArea = Math.Max(1, next.Width * next.Height);
+        // Reject HUD-sized panels that dwarf the settle tip.
+        if (next.Width > 480 || next.Height > 560) return;
+        if (nextArea > settleArea * 2) return;
+        _anchor = next;
         _titleAt = Shift(hit.Title, shot.Value.OriginX, shot.Value.OriginY);
     }
 
@@ -1018,18 +1035,19 @@ public sealed class InGameNotes : IDisposable
                 return EmptyRolled;
             }
 
-            var cropW = Math.Max(anchor.Width, 380);
-            var cropH = Math.Max(anchor.Height, 560);
+            // Force full-tip OCR on the settle rect — do not inflate into nearby HUD.
+            var cropW = Math.Clamp(anchor.Width + 8, 8, 480);
+            var cropH = Math.Clamp(anchor.Height + 8, 8, 560);
             var shot = HoverSample.Copy(_share, client, anchor.X, anchor.Y, cropW, cropH);
             if (shot == null)
             {
                 shot = HoverSample.Copy(
                     _share,
                     client,
-                    _hitCursorX - 40,
-                    _hitCursorY - 360,
-                    400,
-                    560);
+                    anchor.X,
+                    anchor.Y,
+                    Math.Max(8, anchor.Width),
+                    Math.Max(8, anchor.Height));
             }
 
             if (shot == null)

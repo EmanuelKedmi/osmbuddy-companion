@@ -37,6 +37,7 @@ public static class TooltipStats
         // Pass 1: same-line and glued matches on every line.
         for (var i = 0; i < list.Count; i++)
         {
+            if (IsReqLine(list[i])) continue;
             foreach (var (label, value) in ReadAll(list[i]))
             {
                 found[label] = value;
@@ -47,6 +48,7 @@ public static class TooltipStats
         // already contributed — tall tips often interleave labels and values).
         for (var i = 0; i + 1 < list.Count; i++)
         {
+            if (IsReqLine(list[i])) continue;
             if (!TryLabelOnly(list[i], out var lone)) continue;
             if (!TryValueOnly(list[i + 1], out var number)) continue;
             found[lone] = number;
@@ -55,6 +57,7 @@ public static class TooltipStats
         // Pass 3: join adjacent lines and re-scan (OCR breaks mid-phrase).
         for (var i = 0; i + 1 < list.Count; i++)
         {
+            if (IsReqLine(list[i]) || IsReqLine(list[i + 1])) continue;
             var joined = list[i].Trim() + " " + list[i + 1].Trim();
             foreach (var (label, value) in ReadAll(joined))
             {
@@ -64,6 +67,14 @@ public static class TooltipStats
 
         return found;
     }
+
+    /// <summary>
+    /// REQ LEV / REQ INT / etc. are requirements, not rolled STATS — \bINT\b
+    /// would otherwise treat "REQ INT : 64" as INT=64.
+    /// </summary>
+    private static bool IsReqLine(string? raw) =>
+        !string.IsNullOrWhiteSpace(raw)
+        && Regex.IsMatch(raw.Trim(), @"^REQ(?:UIRED)?\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
 
     /// <summary>
     /// Keep OCR hits that belong on this equip's catalog rows (and sit near the
