@@ -50,12 +50,6 @@ public sealed class InGameNotes : IDisposable
     private string? _shownItem;
     private string? _mapName;
     private int? _mapId;
-    private string? _enrichDetail;
-    /// <summary>
-    /// Settled via ocr-hunt — enrich must OCR that tip rect, never a later
-    /// pale-loose battle HUD (live 8a31600: 340x460 → 617x761 → MP-only).
-    /// </summary>
-    private bool _pinEnrichTip;
 
     public InGameNotes(HoverMarket? market = null)
     {
@@ -425,7 +419,6 @@ public sealed class InGameNotes : IDisposable
         _hitCursorY = cursorY;
         _anchor = Shift(found.Bounds, shot.Value.OriginX, shot.Value.OriginY);
         _titleAt = Shift(found.Title, shot.Value.OriginX, shot.Value.OriginY);
-        _pinEnrichTip = fromHunt;
         _inkScale = found.Icon.Width < 96 ? 2 : 1;
         var hash = TooltipTitle.Hash(frame.Bgra, frame.Width, frame.Height, stride, found.Title);
         _titleHash = hash;
@@ -741,7 +734,6 @@ public sealed class InGameNotes : IDisposable
         _anchor = null;
         _titleAt = null;
         _titleHash = null;
-        _pinEnrichTip = false;
         _misses = 0;
         _names.Reset();
         _title = null;
@@ -869,7 +861,7 @@ public sealed class InGameNotes : IDisposable
                 : string.Join(",", stats.Stats.Select(row =>
                     row.Rolled is int rolled
                         ? $"{row.Stat}:{rolled}@{row.Needle:0.##}"
-                        : $"{row.Stat}:avg"));
+                        : $"{row.Stat}:avg@{row.Needle:0.##}"));
             TraceHover(new NotesHoverTrace
             {
                 Stage = stage,
@@ -909,14 +901,11 @@ public sealed class InGameNotes : IDisposable
             return;
         }
 
-        // ocr-hunt settle already has the tip box — refining latches battle HUD
-        // (live 8a31600 enrich crop 617x761 → MP-only needles).
-        if (!_pinEnrichTip) TryRefineAnchorForEnrich();
-
         IReadOnlyDictionary<string, int> rolled;
         try
         {
-            rolled = ReadRolledStats(ranges);
+            // Same tip-crop OCR as main — no refine / multi-band merge.
+            rolled = ReadRolledStats();
         }
         catch (Exception ex)
         {
@@ -929,21 +918,18 @@ public sealed class InGameNotes : IDisposable
             return;
         }
 
-        // Incomplete tall-tip OCR (live: only MP of 5 Wand rows) — retry once more.
-        var incomplete = rolled.Count > 0 && rolled.Count < ranges.Count;
-        if (rolled.Count == 0 || (incomplete && attempt < 2))
+        if (rolled.Count == 0)
         {
             TraceHover(new NotesHoverTrace
             {
-                Stage = rolled.Count == 0 ? "enrich-empty" : "enrich-partial",
+                Stage = "enrich-empty",
                 OcrName = name,
                 Tip = _anchor is { } a ? $"{a.Width}x{a.Height}" : null,
-                Rolls = $"got={rolled.Count}/{ranges.Count}",
-                Note = $"try={attempt};{_enrichDetail ?? "keep average marks"}",
+                Note = $"try={attempt}; keep avg orange needles",
             });
-            if (attempt < 2)
+            if (attempt < 1)
             {
-                var delay = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(180 + attempt * 120) };
+                var delay = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(180) };
                 delay.Tick += (_, _) =>
                 {
                     delay.Stop();
@@ -952,8 +938,7 @@ public sealed class InGameNotes : IDisposable
                 delay.Start();
             }
 
-            // Apply whatever we have so far (e.g. MP) while waiting for retry.
-            if (rolled.Count == 0) return;
+            return;
         }
 
         if (!string.Equals(_title, name, StringComparison.Ordinal)
@@ -967,149 +952,35 @@ public sealed class InGameNotes : IDisposable
         {
             Stage = "enrich-apply",
             OcrName = name,
+            Tip = _anchor is { } tip ? $"{tip.Width}x{tip.Height}" : null,
             Rolls = string.Join(",", rolled.Select(pair => $"{pair.Key}={pair.Value}")),
             Needles = string.Join(",", withRoll.Select(roll =>
-                roll.Rolled is int value ? $"{roll.Stat}:{value}" : $"{roll.Stat}:-")),
-            Note = _enrichDetail,
+                roll.Rolled is int value ? $"{roll.Stat}:{value}" : $"{roll.Stat}:avg")),
         });
         // Refresh needles in place; never Conceal if this rebuild fails.
         _ = ShowHoverCard(name, withRoll, stage: "enrich-show");
     }
 
     /// <summary>
-    /// Prefer a real pale tip box over a synthetic band — but never pale-loose /
-    /// navy-chrome (battle HUD) and never a box much larger than the settle tip.
+    /// Read the rolled numbers off the client's tooltip body. Empty when OCR
+    /// is off or the tooltip pixels cannot be copied. Matches main's crop.
     /// </summary>
-    private void TryRefineAnchorForEnrich()
+    private IReadOnlyDictionary<string, int> ReadRolledStats()
     {
-        if (_share == null || !GameClientBounds.TryGet(_share, out var client)) return;
-        if (_anchor is not { } settle) return;
-        var sampleX = _hitCursorX - ItemTooltipFinder.SearchSide;
-        var sampleY = _hitCursorY - ItemTooltipFinder.SearchUp;
-        var sampleW = ItemTooltipFinder.SearchSide * 2;
-        var sampleH = ItemTooltipFinder.SearchUp + ItemTooltipFinder.SearchDown;
-        var shot = HoverSample.Copy(_share, client, sampleX, sampleY, sampleW, sampleH);
-        if (shot == null) return;
+        if (_share == null || _anchor is not { } anchor || !WindowsOcr.IsAvailable) return EmptyRolled;
+        if (!GameClientBounds.TryGet(_share, out var client)) return EmptyRolled;
+        var shot = HoverSample.Copy(_share, client, anchor.X, anchor.Y, anchor.Width, anchor.Height);
+        if (shot == null) return EmptyRolled;
         var frame = shot.Value.Frame;
-        var stride = frame.Width * 4;
-        var localX = _hitCursorX - shot.Value.OriginX;
-        var localY = _hitCursorY - shot.Value.OriginY;
-        var probe = ItemTooltipFinder.Probe(frame.Bgra, frame.Width, frame.Height, stride, localX, localY);
-        if (probe.Hit is not { } hit) return;
-        // pale-loose / navy often latch the battle analysis panel (617x761).
-        if (probe.Method is not ("pale-strict" or "pale-relaxed")) return;
-        var next = Shift(hit.Bounds, shot.Value.OriginX, shot.Value.OriginY);
-        var settleArea = Math.Max(1, settle.Width * settle.Height);
-        var nextArea = Math.Max(1, next.Width * next.Height);
-        // Reject HUD-sized panels that dwarf the settle tip.
-        if (next.Width > 480 || next.Height > 560) return;
-        if (nextArea > settleArea * 2) return;
-        _anchor = next;
-        _titleAt = Shift(hit.Title, shot.Value.OriginX, shot.Value.OriginY);
+        var ink = TooltipTitle.Ink(
+            frame.Bgra,
+            frame.Width,
+            frame.Height,
+            frame.Width * 4,
+            new PixelRect(0, 0, frame.Width, frame.Height),
+            _inkScale);
+        return TooltipStats.FromLines(WindowsOcr.ReadLines(ink.Bgra, ink.Width, ink.Height));
     }
-
-    /// <summary>
-    /// Read rolled numbers off the tooltip body. Merges every region/scale pass
-    /// — live f3a51a9 returned early on a mid-body OCR that only saw MP.
-    /// </summary>
-    private IReadOnlyDictionary<string, int> ReadRolledStats(IReadOnlyList<GearRoll> expected)
-    {
-        _enrichDetail = null;
-        try
-        {
-            if (_share == null || _anchor is not { } anchor || !WindowsOcr.IsAvailable)
-            {
-                _enrichDetail = "ocr-unavailable";
-                return EmptyRolled;
-            }
-
-            if (anchor.Width < 8 || anchor.Height < 8)
-            {
-                _enrichDetail = "anchor-too-small";
-                return EmptyRolled;
-            }
-
-            if (!GameClientBounds.TryGet(_share, out var client))
-            {
-                _enrichDetail = "no-client";
-                return EmptyRolled;
-            }
-
-            // Force full-tip OCR on the settle rect — do not inflate into nearby HUD.
-            var cropW = Math.Clamp(anchor.Width + 8, 8, 480);
-            var cropH = Math.Clamp(anchor.Height + 8, 8, 560);
-            var shot = HoverSample.Copy(_share, client, anchor.X, anchor.Y, cropW, cropH);
-            if (shot == null)
-            {
-                shot = HoverSample.Copy(
-                    _share,
-                    client,
-                    anchor.X,
-                    anchor.Y,
-                    Math.Max(8, anchor.Width),
-                    Math.Max(8, anchor.Height));
-            }
-
-            if (shot == null)
-            {
-                _enrichDetail = $"crop-miss {cropW}x{cropH}";
-                return EmptyRolled;
-            }
-
-            var frame = shot.Value.Frame;
-            var stride = frame.Width * 4;
-            var merged = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
-            string? bestRaw = null;
-            var passes = 0;
-            foreach (var region in TipBodyRegions(frame.Width, frame.Height))
-            {
-                foreach (var scale in (ReadOnlySpan<int>)[1, 2])
-                {
-                    foreach (var loose in (ReadOnlySpan<bool>)[false, true])
-                    {
-                        var ink = loose
-                            ? TooltipTitle.InkLoose(frame.Bgra, frame.Width, frame.Height, stride, region, scale)
-                            : TooltipTitle.Ink(frame.Bgra, frame.Width, frame.Height, stride, region, scale);
-                        var lines = WindowsOcr.ReadLines(ink.Bgra, ink.Width, ink.Height);
-                        if (lines.Count > 0) bestRaw = string.Join("|", lines);
-                        var rolled = TooltipStats.FromLines(lines);
-                        if (rolled.Count == 0) continue;
-                        passes++;
-                        TooltipStats.MergeInto(merged, rolled, expected);
-                    }
-                }
-            }
-
-            _enrichDetail = merged.Count > 0
-                ? $"merged={merged.Count}/{expected.Count} passes={passes} crop={frame.Width}x{frame.Height} keys={string.Join(",", merged.Keys)}"
-                : $"no-stat-lines crop={frame.Width}x{frame.Height} raw={TrimOcr(bestRaw ?? "", 100)}";
-            return merged.Count > 0 ? merged : EmptyRolled;
-        }
-        catch (Exception ex)
-        {
-            _enrichDetail = "throw:" + ex.GetType().Name;
-            return EmptyRolled;
-        }
-    }
-
-    /// <summary>
-    /// Full tip, upper/mid/lower bands — tall Maple Shine tips put ATT near the
-    /// top and MP near the bottom; merge all bands.
-    /// </summary>
-    private static IEnumerable<PixelRect> TipBodyRegions(int width, int height)
-    {
-        yield return new PixelRect(0, 0, width, height);
-        var band = Math.Max(64, height / 3);
-        for (var y = 0; y < height; y += Math.Max(40, band / 2))
-        {
-            var h = Math.Min(band, height - y);
-            if (h < 40) break;
-            yield return new PixelRect(0, y, width, h);
-        }
-    }
-
-    private static string TrimOcr(string value, int max) =>
-        value.Length <= max ? value : value[..max] + "…";
 
     private static readonly IReadOnlyDictionary<string, int> EmptyRolled =
         new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);

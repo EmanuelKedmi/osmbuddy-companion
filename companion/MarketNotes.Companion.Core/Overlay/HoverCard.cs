@@ -20,10 +20,8 @@ public sealed class GearStatRow
     public int Average { get; init; }
     public int? Rolled { get; init; }
     public string? Delta { get; init; }
-    /// <summary>0 is min, 1 is max for the catalog average — always drawn as a muted mark.</summary>
-    public double AverageMark { get; init; }
-    /// <summary>0 is min, 1 is max for the OCR roll. Null until rolled OCR lands.</summary>
-    public double? Needle { get; init; }
+    /// <summary>0 is min, 1 is max. Falls back to the catalog average when the roll is unknown (main).</summary>
+    public double Needle { get; init; }
 }
 
 public sealed class HoverLine
@@ -251,14 +249,18 @@ public sealed class GearRollSection : IHoverSection
         {
             if (string.IsNullOrWhiteSpace(roll.Stat)) continue;
             var span = roll.Max - roll.Min;
-            var averageMark = span <= 0 ? 0.5 : Math.Clamp((roll.Average - roll.Min) / (double)span, 0, 1);
-            double? needle = null;
+            double needle;
             string? delta = null;
             if (roll.Rolled is int rolled)
             {
                 needle = span <= 0 ? 0.5 : Math.Clamp((rolled - roll.Min) / (double)span, 0, 1);
                 var gap = rolled - roll.Average;
                 if (gap != 0) delta = $"({(gap > 0 ? "+" : "")}{gap})";
+            }
+            else
+            {
+                // Same as main: orange at average until OCR lands a real roll.
+                needle = span <= 0 ? 0.5 : Math.Clamp((roll.Average - roll.Min) / (double)span, 0, 1);
             }
 
             rows.Add(new GearStatRow
@@ -268,7 +270,6 @@ public sealed class GearRollSection : IHoverSection
                 Average = roll.Average,
                 Rolled = roll.Rolled,
                 Delta = delta,
-                AverageMark = averageMark,
                 Needle = needle,
             });
         }

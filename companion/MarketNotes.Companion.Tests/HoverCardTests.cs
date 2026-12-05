@@ -157,14 +157,13 @@ public class HoverCardTests(ITestOutputHelper output)
         Assert.Equal(6, rolls.Stats[0].Average);
         Assert.Equal(8, rolls.Stats[0].Rolled);
         Assert.Equal("(+2)", rolls.Stats[0].Delta);
-        Assert.Equal(5 / 6d, rolls.Stats[0].Needle!.Value, 5);
-        Assert.Equal(0.5, rolls.Stats[0].AverageMark, 5);
+        Assert.Equal(5 / 6d, rolls.Stats[0].Needle, 5);
         Assert.Equal("DEX", rolls.Stats[1].Stat);
         Assert.Equal("1~4", rolls.Stats[1].Range);
         Assert.Null(rolls.Stats[1].Rolled);
         Assert.Null(rolls.Stats[1].Delta);
-        Assert.Null(rolls.Stats[1].Needle);
-        Assert.Equal(1 / 3d, rolls.Stats[1].AverageMark, 5);
+        // Main: unknown roll still gets orange at catalog average.
+        Assert.Equal(1 / 3d, rolls.Stats[1].Needle, 5);
 
         var wand = GearRolls.For("Maple Shine Wand");
         Assert.Contains(wand, roll => roll == new GearRoll("Magic Attack", 75, 80, 85));
@@ -180,7 +179,7 @@ public class HoverCardTests(ITestOutputHelper output)
         Assert.Equal("75~85", madRow.Range);
         Assert.Equal(80, madRow.Average);
         Assert.Equal("(-2)", madRow.Delta);
-        Assert.Equal(0.3, madRow.Needle!.Value, 5);
+        Assert.Equal(0.3, madRow.Needle, 5);
 
         var orientican = GearRolls.For("Blue Orientican");
         Assert.Contains(orientican, roll => roll == new GearRoll("STR", 0, 1, 2));
@@ -563,7 +562,8 @@ public class HoverCardTests(ITestOutputHelper output)
             Assert.All(stats.Stats, row =>
             {
                 Assert.Null(row.Rolled);
-                Assert.Null(row.Needle);
+                // Orange at average until enrich lands (same as main / v1.0.23).
+                Assert.InRange(row.Needle, 0, 1);
             });
             var pricing = Assert.Single(card.Sections, section => section.Id == "price-trend");
             Assert.Contains(

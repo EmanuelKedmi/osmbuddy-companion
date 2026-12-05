@@ -182,9 +182,7 @@ public static class TooltipStats
         {
             if (rolled.TryGetValue(range.Stat, out var value))
             {
-                // Clamp display roll into the bar; still show orange at edges.
-                var clamped = Math.Clamp(value, range.Min, range.Max);
-                rows.Add(range with { Rolled = clamped });
+                rows.Add(range with { Rolled = value });
             }
             else
             {

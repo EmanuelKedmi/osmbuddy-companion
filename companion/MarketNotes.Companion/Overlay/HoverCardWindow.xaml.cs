@@ -153,7 +153,7 @@ public partial class HoverCardWindow : Window
 
             AddCell(grid, index, 0, Cell(row.Stat, BodyText));
             AddCell(grid, index, 1, Cell(row.Range, BodyText));
-            AddCell(grid, index, 2, NeedleBar(row.AverageMark, row.Needle, row.Rolled));
+            AddCell(grid, index, 2, NeedleBar(row.Needle, row.Rolled));
             AddCell(grid, index, 3, AverageCell(row));
         }
 
@@ -209,7 +209,7 @@ public partial class HoverCardWindow : Window
         return panel;
     }
 
-    private static UIElement NeedleBar(double averageMark, double? needle, int? rolled)
+    private static UIElement NeedleBar(double needle, int? rolled)
     {
         const double width = 88;
         const double height = 12;
@@ -219,7 +219,7 @@ public partial class HoverCardWindow : Window
             Height = height,
             Margin = new Thickness(0, 5, 4, 5),
             VerticalAlignment = VerticalAlignment.Center,
-            ToolTip = rolled is int value ? value.ToString(CultureInfo.InvariantCulture) : "Roll unknown · average mark shown",
+            ToolTip = rolled is int value ? value.ToString(CultureInfo.InvariantCulture) : "Roll unknown",
         };
         canvas.Children.Add(new Rectangle
         {
@@ -229,38 +229,29 @@ public partial class HoverCardWindow : Window
             RadiusY = 3,
             Fill = TrackFill,
         });
-        // Muted average mark so the bar is never empty while rolled OCR is pending.
-        var avgX = 3 + (width - 6) * Math.Clamp(averageMark, 0, 1);
+        var mid = width / 2;
         canvas.Children.Add(new Line
         {
-            X1 = avgX,
-            X2 = avgX,
+            X1 = mid,
+            X2 = mid,
             Y1 = 1,
             Y2 = height - 1,
             Stroke = MutedText,
             StrokeThickness = 1,
-            Opacity = 0.55,
+            Opacity = 0.45,
         });
-        // Orange needle only when OCR read a real roll. Keep the full width
-        // inside the track at 0 and 1 (live: edge rolls looked missing).
-        if (needle is double position)
+        // Always draw orange (main): position is the OCR roll, or catalog average.
+        var x = 3 + (width - 6) * Math.Clamp(needle, 0, 1);
+        canvas.Children.Add(new Rectangle
         {
-            const double needleW = 3;
-            const double pad = 2;
-            var travel = Math.Max(0, width - pad * 2 - needleW);
-            var left = pad + travel * Math.Clamp(position, 0, 1);
-            canvas.Children.Add(new Rectangle
-            {
-                Width = needleW,
-                Height = height - 2,
-                Fill = NeedleFill,
-                RadiusX = 1,
-                RadiusY = 1,
-            });
-            Canvas.SetLeft(canvas.Children[^1], left);
-            Canvas.SetTop(canvas.Children[^1], 1);
-        }
-
+            Width = 3,
+            Height = height - 2,
+            Fill = NeedleFill,
+            RadiusX = 1,
+            RadiusY = 1,
+        });
+        Canvas.SetLeft(canvas.Children[^1], x - 1.5);
+        Canvas.SetTop(canvas.Children[^1], 1);
         return canvas;
     }
 
