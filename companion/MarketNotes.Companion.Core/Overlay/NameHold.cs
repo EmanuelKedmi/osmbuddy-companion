@@ -33,8 +33,26 @@ public sealed class NameHold
             else if (name != null)
             {
                 _pending = name;
-                // First catalog/equip read only — do not leapfrog an already-settled name.
-                if (_accepted == null && CanTrustFirstRead(name)) _accepted = name;
+                // Trusted catalog/equip read: accept immediately. Also replace a
+                // prior settled name when the tip pixels changed (new hash) so a
+                // phantom Wand cannot stick across unrelated UI OCR.
+                if (CanTrustFirstRead(name)
+                    && (_accepted == null || !string.Equals(_accepted, name, StringComparison.Ordinal)))
+                {
+                    _accepted = name;
+                }
+                else if (_accepted != null
+                         && !string.Equals(_accepted, name, StringComparison.Ordinal)
+                         && !CanTrustFirstRead(name))
+                {
+                    // Untrusted new OCR on new pixels — clear stale accepted.
+                    _accepted = null;
+                }
+            }
+            else
+            {
+                _pending = null;
+                _accepted = null;
             }
         }
         else if (frame != _frame)

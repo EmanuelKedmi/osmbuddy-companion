@@ -301,7 +301,20 @@ public sealed class InGameNotes : IDisposable
             return;
         }
 
-        if (CursorOnCard()) return;
+        // Keep the card readable under the pointer only while the settled tip
+        // pixels are still there — otherwise phantoms stick forever on the card.
+        if (CursorOnCard())
+        {
+            if (_titleAt is { } onCardTitle
+                && _titleHash is int onCardHash
+                && TipTitleStillMatches(_share, client, onCardTitle, onCardHash))
+            {
+                return;
+            }
+
+            Miss();
+            return;
+        }
 
         if (_titleAt is { } held
             && Math.Abs(cursorX - _hitCursorX) + Math.Abs(cursorY - _hitCursorY) <= 24
@@ -453,6 +466,23 @@ public sealed class InGameNotes : IDisposable
         return hits >= 1;
     }
 
+    private static bool TipTitleStillMatches(
+        ShareSource share,
+        ClientPixels client,
+        PixelRect titleAt,
+        int expectedHash)
+    {
+        var title = HoverSample.Copy(share, client, titleAt.X, titleAt.Y, titleAt.Width, titleAt.Height);
+        if (title == null) return false;
+        var again = TooltipTitle.Hash(
+            title.Value.Frame.Bgra,
+            title.Value.Frame.Width,
+            title.Value.Frame.Height,
+            title.Value.Frame.Width * 4,
+            new PixelRect(0, 0, title.Value.Frame.Width, title.Value.Frame.Height));
+        return again == expectedHash;
+    }
+
     /// <summary>
     /// When pale/navy Find misses, OCR several bands around the cursor for an
     /// equip title and synthesize a tip rect so BindCard can run immediately.
@@ -481,8 +511,8 @@ public sealed class InGameNotes : IDisposable
             }
         }
 
-        // Full-sample title strips — Crow never landed in the small bands.
-        foreach (var strip in HuntStrips(width, height, cursorY))
+        // Narrow title strips near the cursor — Crow when tip sits above bands.
+        foreach (var strip in HuntStrips(width, height, cursorX, cursorY))
         {
             if (TryHuntBand(bgra, width, height, stride, strip, out found, out raw, out name))
             {
@@ -516,15 +546,18 @@ public sealed class InGameNotes : IDisposable
                     : TooltipTitle.Ink(bgra, width, height, stride, band, scale);
                 var lines = WindowsOcr.ReadLines(ink.Bgra, ink.Width, ink.Height);
                 var joined = string.Join("|", lines);
+                // Live phantom: chat Maple888 / Notes card / quests OCR→Wand without a tip.
+                if (TooltipName.LooksLikeNotesCard(joined)) continue;
+                if (!TooltipName.LooksLikeItemTooltip(lines)) continue;
                 var resolved = TooltipName.FromLines(lines);
                 if (string.IsNullOrWhiteSpace(resolved)) continue;
                 if (!PriceCatalog.TryExact(resolved, out _) && GearRolls.For(resolved).Count == 0) continue;
 
                 raw = joined;
                 name = resolved;
-                // Grow the synthetic tip so ReadRolledStats sees STATS rows under the title.
-                var tipW = Math.Clamp(Math.Max(band.Width, 340), 80, width - band.X);
-                var tipH = Math.Clamp(Math.Max(band.Height, 460), 80, height - band.Y);
+                // Tip-sized box only — never full-sample HuntStrip (1400×460).
+                var tipW = Math.Clamp(Math.Min(Math.Max(band.Width, 280), 380), 80, Math.Min(380, width - band.X));
+                var tipH = Math.Clamp(Math.Min(Math.Max(band.Height, 360), 520), 80, Math.Min(560, height - band.Y));
                 var tip = new PixelRect(band.X, band.Y, tipW, tipH);
                 var title = new PixelRect(
                     tip.X + 4,
@@ -551,15 +584,15 @@ public sealed class InGameNotes : IDisposable
         yield return Band(width, height, cursorX - 100, cursorY - 500, 360, 520);
     }
 
-    private static IEnumerable<PixelRect> HuntStrips(int width, int height, int cursorY)
+    private static IEnumerable<PixelRect> HuntStrips(int width, int height, int cursorX, int cursorY)
     {
-        // Horizontal title strips across the sample — catches Crow when the tip
-        // is far from the cursor bands.
+        // Narrow title strips near the cursor — full-width strips OCR'd chat,
+        // Notes card, and Cursor UI into Maple Shine Wand phantoms.
         var y0 = Math.Clamp(cursorY - 420, 0, Math.Max(0, height - 1));
         var y1 = Math.Clamp(cursorY + 80, 0, height);
         for (var y = y0; y + 70 < y1; y += 48)
         {
-            yield return Band(width, height, 0, y, width, 90);
+            yield return Band(width, height, cursorX - 200, y, 400, 90);
         }
     }
 
@@ -609,9 +642,10 @@ public sealed class InGameNotes : IDisposable
 
     private void Miss()
     {
-        // Tall tips flicker between find hits — tolerate a few misses so the
-        // card does not vanish while OCR/Find recovers.
-        if (++_misses <= 4) return;
+        // Tall tips flicker between find hits — tolerate a couple misses so the
+        // card does not vanish while OCR/Find recovers. Keep this short so a
+        // phantom ocr-hunt cannot stick after the tip is gone.
+        if (++_misses <= 2) return;
         TraceHover(new NotesHoverTrace { Stage = "miss-clear", Note = $"misses={_misses}" });
         ForgetTooltip();
         Conceal();
@@ -652,7 +686,10 @@ public sealed class InGameNotes : IDisposable
             return;
         }
 
-        if (!TooltipName.CanBindItem(name) || TooltipName.IsBattleChrome(name) || LinesLookLikeBattle(ocrRaw))
+        if (!TooltipName.CanBindItem(name)
+            || TooltipName.IsBattleChrome(name)
+            || LinesLookLikeBattle(ocrRaw)
+            || TooltipName.LooksLikeNotesCard(ocrRaw))
         {
             _title = null;
             Conceal();

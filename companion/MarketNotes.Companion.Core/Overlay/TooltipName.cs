@@ -114,25 +114,46 @@ public static partial class TooltipName
 
     private static bool LooksLikeMapleShine(string soft, string line)
     {
-        // maple / maole / madle / m@dle (soft @→a) with optional shine/wand tail
+        // maple / maole / madle / m@dle (soft @→a). Never bare "Maple…" alone —
+        // live phantom: Maple888 chat, Maple Claws quest, Maple Buddy UI → Wand card.
         var head = soft.Length <= 5 ? soft : soft[..5];
-        if (EditDistance(head, "maple") > 1 && !soft.StartsWith("maple", StringComparison.Ordinal))
-        {
-            return false;
-        }
+        var mapleHead = EditDistance(head, "maple") <= 1 || soft.StartsWith("maple", StringComparison.Ordinal);
+        if (!mapleHead) return false;
 
-        if (soft.Contains("shine", StringComparison.Ordinal)
-            || soft.Contains("wand", StringComparison.Ordinal)
-            || soft.Contains("mapleshine", StringComparison.Ordinal)
-            || Regex.IsMatch(line, @"shine|wand", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)
-            || soft.Length <= 7)
+        if (soft.Contains("mapleshine", StringComparison.Ordinal)
+            || soft.Contains("mapleshinewand", StringComparison.Ordinal))
         {
-            // Short "maole"/"madles" alone is still enough — unique maple wand cue in inventory.
             return true;
         }
 
-        return soft.StartsWith("maple", StringComparison.Ordinal);
+        var hasShine = soft.Contains("shine", StringComparison.Ordinal)
+            || Regex.IsMatch(line, @"sh[i1l]ne", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+        var hasWand = soft.Contains("wand", StringComparison.Ordinal)
+            || Regex.IsMatch(line, @"w[a@]nd", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+        if (hasShine || hasWand) return true;
+
+        // Short title-band OCR like "Maole" / "M@Dle S". Plain "maple" alone is
+        // Maple888 chat / Maple Buddy — digits strip to maple and must not bind.
+        if (soft is "maple" or "maples") return false;
+        return soft.Length <= 8;
     }
+
+    /// <summary>
+    /// True when OCR lines look like a client item tooltip (REQ / CATEGORY /
+    /// upgrades), not chat, quests, or the companion Notes card itself.
+    /// </summary>
+    public static bool LooksLikeItemTooltip(IEnumerable<string>? lines)
+    {
+        if (lines == null) return false;
+        var joined = string.Join("|", lines);
+        if (string.IsNullOrWhiteSpace(joined)) return false;
+        if (LooksLikeNotesCard(joined)) return false;
+        return TipChrome().IsMatch(joined);
+    }
+
+    public static bool LooksLikeNotesCard(string? raw) =>
+        !string.IsNullOrWhiteSpace(raw)
+        && NotesCardChrome().IsMatch(raw);
 
     private static bool LooksLikeGoldenCrow(string soft, string line)
     {
@@ -216,4 +237,14 @@ public static partial class TooltipName
         @"^(?:Mob[il]?s?|Exp(?:t|erience)?|Mesot?s?|Dmg|Damage|Elapsed|Battle(?:\s*Analysis)?)\b",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex BattleChrome();
+
+    [GeneratedRegex(
+        @"\bREQ(?:UIRED)?\s*(?:LEV(?:EL)?|STR|DEX|INT|LUK)\b|\bCATEGORY\b|\bNUMBER\s+OF\s+UPGRADES\b|\bUPGRADES\s+AVAILABLE\b",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex TipChrome();
+
+    [GeneratedRegex(
+        @"\bMedian\s+list|\bMedian\s+sale|\bActive\s+shops?\b|\bPricing\b|\bNPC\s*[·•.]",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex NotesCardChrome();
 }

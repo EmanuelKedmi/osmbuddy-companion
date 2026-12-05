@@ -366,6 +366,8 @@ public class HoverCardTests(ITestOutputHelper output)
         // Live 04a91df navy-chrome junk must not settle to “Khan”.
         Assert.Equal("Maple Shine Wand", TooltipName.FromLines(["Maole f"]));
         Assert.Equal("Maple Shine Wand", TooltipName.FromLines(["__M@Dle S"]));
+        Assert.Equal("Maple Shine Wand", TooltipName.FromLines(["Maple Shine Wand"]));
+        Assert.Equal("Maple Shine Wand", TooltipName.FromLines(["Maple Shine Vvrand"]));
         Assert.Equal("Golden Crow", TooltipName.FromLines(["GoIden Crow"]));
         Assert.Equal("Golden Crow", TooltipName.FromLines(["Golden Crow"]));
         Assert.Equal("Golden Crow", TooltipName.FromLines(["Crow"]));
@@ -374,6 +376,15 @@ public class HoverCardTests(ITestOutputHelper output)
         Assert.False(TooltipName.LooksLike("__M@Dle S", "Khanjar"));
         // Short / distant recover stays raw (NameHold will not instant-trust it).
         Assert.Equal("Khan", TooltipName.FromLines(["Khan"]));
+
+        // Live phantom 97de210: chat / quest / Notes UI must not become Wand.
+        Assert.NotEqual("Maple Shine Wand", TooltipName.FromLines(["Maple888 :"]));
+        Assert.NotEqual("Maple Shine Wand", TooltipName.FromLines(["Maple Claws has asked you"]));
+        Assert.NotEqual("Maple Shine Wand", TooltipName.FromLines(["Maple Buddy st", "Repositories"]));
+        Assert.True(TooltipName.LooksLikeItemTooltip(["Maple Shine Wand", "REQ LEV 64", "REQ STR : 0"]));
+        Assert.False(TooltipName.LooksLikeItemTooltip(["Maple888 :", "Ma le888"]));
+        Assert.True(TooltipName.LooksLikeNotesCard("Maple Shine Wand|STATS|Median listing|Active shops|Pricing|NPC · 230,000"));
+        Assert.False(TooltipName.LooksLikeItemTooltip(["Maple Shine Wand", "STATS", "Median listing", "Active shops"]));
 
         // Live 82192bb: battle HUD must not become an item title.
         Assert.Null(TooltipName.FromLines(["Mob:", "Exp:", "Meso:"]));
@@ -453,9 +464,10 @@ public class HoverCardTests(ITestOutputHelper output)
         Assert.Null(hold.Ready(1, frame: 1, Read));
         Assert.Null(hold.Ready(1, frame: 1, Read));
         Assert.Equal("Dia", hold.Ready(1, frame: 2, Read));
-        Assert.Equal("Dia", hold.Ready(2, frame: 3, Read));
+        // New tip pixels + trusted catalog name replace the short pending settle.
+        Assert.Equal("Diamond Ore", hold.Ready(2, frame: 3, Read));
         Assert.Equal("Diamond Ore", hold.Ready(2, frame: 4, Read));
-        Assert.Equal(2, reads);
+        Assert.Equal(3, reads);
 
         // Catalog / equip names settle on the first read (Crow/Wand path).
         var flicker = new NameHold();
