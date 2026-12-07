@@ -13,8 +13,9 @@ public static class TooltipStats
     // Tall-tip OCR mangles Attack / INT / HP often — keep patterns soft.
     private static readonly (string Pattern, string Label)[] Names =
     [
-        ("W(?:eapon|eapon|apon)?\\s*Att[a-z]{0,5}|W\\.?\\s*ATK|PAD", "Weapon Attack"),
-        ("M(?:agic|agic|aglc)?\\s*Att[a-z]{0,5}|M\\.?\\s*ATK|MAD", "Magic Attack"),
+        // Soft heads: "WEAPON" / "EAPON" / "Iagic" / "Attck" — never bare "Attack".
+        ("(?:W(?:eapon|apon)?|Eapon|I'?Veapon)\\s*Att[a-z]{0,5}|W\\.?\\s*ATK|PAD", "Weapon Attack"),
+        ("(?:M(?:agic|aglc|agi)?|Iagic)\\s*Att[a-z]{0,5}|M\\.?\\s*ATK|MAD", "Magic Attack"),
         ("Weapon\\s*Def(?:en[cs]e)?|W\\.?\\s*DEF|PDD", "Weapon Def"),
         ("Magic\\s*Def(?:en[cs]e)?|M\\.?\\s*DEF|MDD", "Magic Def"),
         ("Avoidability|Avoid|EVA", "Avoidability"),
@@ -74,7 +75,10 @@ public static class TooltipStats
     /// </summary>
     private static bool IsReqLine(string? raw) =>
         !string.IsNullOrWhiteSpace(raw)
-        && Regex.IsMatch(raw.Trim(), @"^REQ(?:UIRED)?\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+        && Regex.IsMatch(
+            raw.Trim(),
+            @"^'?R(?:EQ|EC)(?:UIRED)?(?:\s*(?:LEV(?:EL)?|STR|DEX|INT|LUK))?\b",
+            RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
 
     /// <summary>
     /// Keep OCR hits that belong on this equip's catalog rows (and sit near the

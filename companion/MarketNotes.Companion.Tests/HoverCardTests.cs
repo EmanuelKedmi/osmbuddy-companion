@@ -260,6 +260,36 @@ public class HoverCardTests(ITestOutputHelper output)
         Assert.Equal(91, merged["MP"]);
         var applied = TooltipStats.Apply(wand, merged);
         Assert.All(applied, row => Assert.NotNull(row.Rolled));
+
+        // Live d103eef mangled tip-body OCR still yields multi-stat rolls.
+        var mangled = TooltipStats.FromLines(
+        [
+            "Maple Shine Wand",
+            "REQLEV:",
+            "REQ STR",
+            "EAPON ATTACK : 52",
+            "Iagic Attack : 78",
+            "INT : 1",
+            "Max HP : 95",
+            "MP : 91",
+        ]);
+        Assert.Equal(52, mangled["Weapon Attack"]);
+        Assert.Equal(78, mangled["Magic Attack"]);
+        Assert.Equal(1, mangled["INT"]);
+        Assert.Equal(95, mangled["HP"]);
+        Assert.Equal(91, mangled["MP"]);
+        var mangledApplied = TooltipStats.Apply(wand, mangled);
+        var rows = HoverSections.Compose(
+            new HoverRead { ItemName = "Maple Shine Wand", Rolls = mangledApplied },
+            id => id == "gear-rolls",
+            _ => false)!.Sections.Single().Stats;
+        Assert.Equal(5, rows.Count);
+        Assert.All(rows, row => Assert.NotNull(row.Rolled));
+        // Needles must leave average when the roll is not the catalog average.
+        var watk = Assert.Single(rows, row => row.Stat == "Weapon Attack");
+        Assert.NotEqual(0.5, watk.Needle, 3);
+        var mad = Assert.Single(rows, row => row.Stat == "Magic Attack");
+        Assert.NotEqual(0.5, mad.Needle, 3);
     }
 
     [Fact]
