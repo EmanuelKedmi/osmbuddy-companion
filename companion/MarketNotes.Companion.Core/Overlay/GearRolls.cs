@@ -43,10 +43,19 @@ public static class GearRolls
     public static IReadOnlyList<GearRoll> For(string? name)
     {
         if (string.IsNullOrWhiteSpace(name)) return [];
-        var key = name.Trim();
+        var raw = name.Trim();
+        var key = raw;
         if (PriceCatalog.TryRecover(key, out var canonical) && canonical.Length > 0) key = canonical;
         Ensure();
-        return _byName!.TryGetValue(key, out var rolls) ? rolls : [];
+        if (_byName!.TryGetValue(key, out var rolls)) return rolls;
+        // Recover may land on a catalog alias that equipment.json does not use.
+        if (!raw.Equals(key, StringComparison.OrdinalIgnoreCase)
+            && _byName.TryGetValue(raw, out rolls))
+        {
+            return rolls;
+        }
+
+        return [];
     }
 
     private static void Ensure()

@@ -1,0 +1,58 @@
+<Window x:Class="MarketNotes.Companion.Overlay.MapMonsterRosterWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="Map monsters"
+        Width="520"
+        Height="640"
+        MinWidth="420"
+        MinHeight="360"
+        WindowStyle="None"
+        AllowsTransparency="True"
+        Background="Transparent"
+        ShowInTaskbar="False"
+        ShowActivated="False"
+        Topmost="True"
+        ResizeMode="CanResizeWithGrip"
+        FontFamily="Segoe UI"
+        FontSize="13">
+    <Border Background="#F2F7F1E4"
+            BorderBrush="#C4A15A"
+            BorderThickness="1"
+            CornerRadius="10"
+            Padding="14">
+        <DockPanel LastChildFill="True">
+            <DockPanel DockPanel.Dock="Top" Margin="0,0,0,10" LastChildFill="True">
+                <Button x:Name="CloseButton"
+                        DockPanel.Dock="Right"
+                        Content="Close"
+                        Padding="10,3"
+                        Margin="8,0,0,0"
+                        VerticalAlignment="Top"
+                        Style="{StaticResource OutlineButton}"
+                        Click="Close_Click" />
+                <StackPanel>
+                    <TextBlock Text="Monsters on this map"
+                               FontFamily="Georgia"
+                               FontSize="17"
+                               Foreground="#5C241C" />
+                    <TextBlock x:Name="MapTitle"
+                               Text="No map yet"
+                               TextWrapping="Wrap"
+                               Foreground="#6B5344"
+                               Margin="0,2,0,0"
+                               FontSize="12" />
+                    <TextBlock x:Name="HintText"
+                               Text="Ctrl+Shift+X closes this. Map comes from the minimap."
+                               TextWrapping="Wrap"
+                               Foreground="#8A7360"
+                               Margin="0,4,0,0"
+                               FontSize="11" />
+                </StackPanel>
+            </DockPanel>
+            <ScrollViewer VerticalScrollBarVisibility="Auto"
+                          HorizontalScrollBarVisibility="Disabled">
+                <StackPanel x:Name="RosterHost" />
+            </ScrollViewer>
+        </DockPanel>
+    </Border>
+</Window>

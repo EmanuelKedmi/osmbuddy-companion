@@ -20,7 +20,7 @@ public sealed class GearStatRow
     public int Average { get; init; }
     public int? Rolled { get; init; }
     public string? Delta { get; init; }
-    /// <summary>0 is min, 1 is max. 0.5 when the roll is unknown.</summary>
+    /// <summary>0 is min, 1 is max. Falls back to the catalog average when the roll is unknown (main).</summary>
     public double Needle { get; init; }
 }
 
@@ -108,6 +108,8 @@ public static class HoverSections
             if (view != null) sections.Add(view);
         }
 
+        // Pricing / shops always Build when enabled, so an equip with STATS and
+        // no website listings still opens. Only an empty enable-set yields null.
         if (sections.Count == 0) return null;
         return new HoverCardView { ItemName = read.ItemName.Trim(), Sections = sections };
     }
@@ -122,14 +124,17 @@ public sealed class PriceTrendSection : IHoverSection
 
     public HoverSectionView Build(HoverRead read, bool expanded)
     {
+        // Always draw Pricing when the option is on — missing Discord/website
+        // listings must not suppress the card or STATS above it.
+        var label = string.IsNullOrWhiteSpace(read.Quote.Label) ? PriceQuote.Missing.Label : read.Quote.Label;
         var lines = new List<HoverLine>();
         if (read.Quote.Meso is long meso)
         {
-            lines.Add(new HoverLine { Text = $"{read.Quote.Label} · {HoverSections.Meso(meso)}", Emphasis = true });
+            lines.Add(new HoverLine { Text = $"{label} · {HoverSections.Meso(meso)}", Emphasis = true });
         }
         else
         {
-            lines.Add(new HoverLine { Text = read.Quote.Label });
+            lines.Add(new HoverLine { Text = label });
         }
 
         if (!string.IsNullOrWhiteSpace(read.MarketStatus))
@@ -254,6 +259,7 @@ public sealed class GearRollSection : IHoverSection
             }
             else
             {
+                // Same as main: orange at average until OCR lands a real roll.
                 needle = span <= 0 ? 0.5 : Math.Clamp((roll.Average - roll.Min) / (double)span, 0, 1);
             }
 

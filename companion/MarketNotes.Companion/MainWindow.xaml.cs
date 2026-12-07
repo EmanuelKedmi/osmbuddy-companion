@@ -646,6 +646,7 @@ public partial class MainWindow : Window
             _notes.NoteFrame(frame);
             _identity.ReadMap(frame);
             if (_identity.ModeMapName.Length > 0) SyncMapBox(_identity.ModeMapName);
+            _notes.NoteMap(CurrentMapName());
             ApplyMode(ScannerModeChoice.ForMap(CurrentMapName()));
             if (_mode == ScannerMode.Fm) FmLive(frame);
             else TrainingLive(frame);

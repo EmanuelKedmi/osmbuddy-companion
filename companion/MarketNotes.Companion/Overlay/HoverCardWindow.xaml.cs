@@ -240,6 +240,7 @@ public partial class HoverCardWindow : Window
             StrokeThickness = 1,
             Opacity = 0.45,
         });
+        // Always draw orange (main): position is the OCR roll, or catalog average.
         var x = 3 + (width - 6) * Math.Clamp(needle, 0, 1);
         canvas.Children.Add(new Rectangle
         {

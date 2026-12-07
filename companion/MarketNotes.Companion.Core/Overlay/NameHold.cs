@@ -1,10 +1,13 @@
+using MarketNotes.Companion.Scanning;
+
 namespace MarketNotes.Companion.Overlay;
 
 /// <summary>
 /// The item name, once the tooltip title has finished drawing. The card
 /// stays on that name while later frames shimmer. A new name replaces it
 /// only after the same read comes back again, or the same pixels last into
-/// the next sample.
+/// the next sample. Catalog equips (Golden Crow, Maple Shine Wand, …) accept
+/// on the first exact/recoverable read so tall tips are not stuck pending.
 /// </summary>
 public sealed class NameHold
 {
@@ -27,7 +30,30 @@ public sealed class NameHold
             _frame = frame;
             var name = Blank(read());
             if (name != null && string.Equals(name, _pending, StringComparison.Ordinal)) _accepted = name;
-            else if (name != null) _pending = name;
+            else if (name != null)
+            {
+                _pending = name;
+                // Trusted catalog/equip read: accept immediately. Also replace a
+                // prior settled name when the tip pixels changed (new hash) so a
+                // phantom Wand cannot stick across unrelated UI OCR.
+                if (CanTrustFirstRead(name)
+                    && (_accepted == null || !string.Equals(_accepted, name, StringComparison.Ordinal)))
+                {
+                    _accepted = name;
+                }
+                else if (_accepted != null
+                         && !string.Equals(_accepted, name, StringComparison.Ordinal)
+                         && !CanTrustFirstRead(name))
+                {
+                    // Untrusted new OCR on new pixels — clear stale accepted.
+                    _accepted = null;
+                }
+            }
+            else
+            {
+                _pending = null;
+                _accepted = null;
+            }
         }
         else if (frame != _frame)
         {
@@ -36,11 +62,27 @@ public sealed class NameHold
             else
             {
                 var name = Blank(read());
-                if (name != null) _pending = name;
+                if (name != null)
+                {
+                    _pending = name;
+                    if (_accepted == null && CanTrustFirstRead(name)) _accepted = name;
+                }
             }
         }
 
         return _accepted;
+    }
+
+    /// <summary>
+    /// Multi-word / long exact catalog names settle immediately. Short single
+    /// tokens like “Khan” must confirm — tip-chrome OCR was settling those and
+    /// opening Pricing-only cards for Maple Shine Wand.
+    /// </summary>
+    private static bool CanTrustFirstRead(string name)
+    {
+        if (!PriceCatalog.TryExact(name, out _)) return false;
+        if (name.Contains(' ', StringComparison.Ordinal)) return true;
+        return name.Length >= 10 && GearRolls.For(name).Count > 0;
     }
 
     public void Reset()

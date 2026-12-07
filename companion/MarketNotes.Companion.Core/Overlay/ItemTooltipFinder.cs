@@ -14,24 +14,97 @@ public static class ItemTooltipFinder
 {
     public readonly record struct Hit(PixelRect Bounds, PixelRect Title, PixelRect Icon);
 
+    /// <summary>Live diagnosis for notes-hover.log (temporary).</summary>
+    public readonly record struct ProbeResult(Hit? Hit, string Method, int PaleRuns, int Icons, int Boxed, string Detail);
+
     private const double IconUnit = 64;
     private const double LeftFromIcon = 20;
     private const double TopFromIcon = 42;
     private const double MaxWidth = 380;
-    private const double MaxHeight = 640;
+    // Tall inventory equips (Maple weapons, Crow family, …) need more than the
+    // old 640-unit cap or the pale icon sits above the scan window and Find misses.
+    private const double MaxHeight = 960;
+    /// <summary>How far above the cursor the pale-icon search looks.</summary>
+    public const int SearchUp = 1100;
+    /// <summary>How far below the cursor the pale-icon search looks.</summary>
+    public const int SearchDown = 640;
+    /// <summary>Horizontal half-width of the pale-icon search.</summary>
+    public const int SearchSide = 700;
 
-    public static Hit? Find(byte[] bgra, int width, int height, int stride, int cursorX, int cursorY)
+    public static Hit? Find(byte[] bgra, int width, int height, int stride, int cursorX, int cursorY) =>
+        Probe(bgra, width, height, stride, cursorX, cursorY).Hit;
+
+    public static ProbeResult Probe(byte[] bgra, int width, int height, int stride, int cursorX, int cursorY)
     {
-        if (width < 64 || height < 64 || stride < width * 4 || bgra.Length < height * stride) return null;
-        var x0 = Math.Clamp(cursorX - 620, 2, width - 3);
-        var x1 = Math.Clamp(cursorX + 620, 2, width - 3);
-        var y0 = Math.Clamp(cursorY - 700, 2, height - 3);
-        var y1 = Math.Clamp(cursorY + 520, 2, height - 3);
-        if (x1 - x0 < 40 || y1 - y0 < 40) return null;
+        if (width < 64 || height < 64 || stride < width * 4 || bgra.Length < height * stride)
+        {
+            return new ProbeResult(null, "reject", 0, 0, 0, "frame-too-small");
+        }
+
+        var x0 = Math.Clamp(cursorX - SearchSide, 2, width - 3);
+        var x1 = Math.Clamp(cursorX + SearchSide, 2, width - 3);
+        var y0 = Math.Clamp(cursorY - SearchUp, 2, height - 3);
+        var y1 = Math.Clamp(cursorY + SearchDown, 2, height - 3);
+        if (x1 - x0 < 40 || y1 - y0 < 40)
+        {
+            return new ProbeResult(null, "reject", 0, 0, 0, "window-too-small");
+        }
 
         var image = new Image(bgra, width, height, stride);
+        var strict = ScanPale(image, x0, x1, y0, y1, cursorX, cursorY, strict: true);
+        if (strict.Hit != null)
+        {
+            return strict with { Method = "pale-strict" };
+        }
+
+        // Inventory tips over busy chrome sometimes fail the strict navy ring.
+        // Retry with relaxed surround, still requiring a pale icon square.
+        var relaxed = ScanPale(image, x0, x1, y0, y1, cursorX, cursorY, strict: false);
+        if (relaxed.Hit != null)
+        {
+            return relaxed with { Method = "pale-relaxed" };
+        }
+
+        // Live Crow/Wand: many pale runs, zero icons — navy surround fails over
+        // inventory. Accept a pale square without navy ring, then estimate the box.
+        var loose = ScanPaleLoose(image, x0, x1, y0, y1, cursorX, cursorY);
+        if (loose.Hit != null)
+        {
+            return loose with { Method = "pale-loose" };
+        }
+
+        // Last resort: locate translucent navy tip chrome near the cursor, then
+        // look for a pale icon inside that panel (inventory slot tips).
+        var navy = ScanNavyPanel(image, x0, x1, y0, y1, cursorX, cursorY);
+        if (navy.Hit != null)
+        {
+            return navy with { Method = "navy-chrome" };
+        }
+
+        return new ProbeResult(
+            null,
+            "miss",
+            strict.PaleRuns + relaxed.PaleRuns + loose.PaleRuns,
+            strict.Icons + relaxed.Icons + loose.Icons,
+            strict.Boxed + relaxed.Boxed + loose.Boxed,
+            $"strict={strict.Detail};relaxed={relaxed.Detail};loose={loose.Detail};navy={navy.Detail}");
+    }
+
+    private static ProbeResult ScanPale(
+        Image image,
+        int x0,
+        int x1,
+        int y0,
+        int y1,
+        int cursorX,
+        int cursorY,
+        bool strict)
+    {
         Hit? best = null;
         var bestDistance = long.MaxValue;
+        var paleRuns = 0;
+        var icons = 0;
+        var boxed = 0;
         for (var y = y0; y <= y1; y++)
         {
             var x = x0;
@@ -47,51 +120,218 @@ public static class ItemTooltipFinder
                 while (x <= x1 && image.Pale(x, y)) x++;
                 var length = x - start;
                 if (length is < 36 or > 170) continue;
-                var icon = Square(image, start, y, length);
+                paleRuns++;
+                var icon = Square(image, start, y, length, strict);
                 if (icon == null) continue;
-                var hit = Box(image, icon.Value);
-                if (hit == null) continue;
-                var dx = (long)(hit.Value.Bounds.X - cursorX);
-                var dy = (long)(hit.Value.Bounds.Y - cursorY);
-                var distance = dx * dx + dy * dy;
+                icons++;
+                var hit = Box(image, icon.Value, strict);
+                if (hit == null)
+                {
+                    // Estimated box when navy margins fail over inventory chrome.
+                    if (!strict) hit = EstimateBox(image, icon.Value);
+                    if (hit == null) continue;
+                }
+
+                boxed++;
+                var distance = DistToRect(cursorX, cursorY, hit.Value.Bounds);
                 if (distance >= bestDistance) continue;
                 best = hit;
                 bestDistance = distance;
             }
         }
 
-        return best;
+        return new ProbeResult(
+            best,
+            strict ? "pale-strict" : "pale-relaxed",
+            paleRuns,
+            icons,
+            boxed,
+            best == null ? "none" : $"dist={bestDistance}");
+    }
+
+    /// <summary>
+    /// Pale icon square without the navy-ring checks — inventory chrome kills
+    /// Square() for Crow/Wand (live: paleRuns≫0, icons=0).
+    /// </summary>
+    private static ProbeResult ScanPaleLoose(Image image, int x0, int x1, int y0, int y1, int cursorX, int cursorY)
+    {
+        Hit? best = null;
+        var bestDistance = long.MaxValue;
+        var paleRuns = 0;
+        var icons = 0;
+        var boxed = 0;
+        for (var y = y0; y <= y1; y++)
+        {
+            var x = x0;
+            while (x <= x1)
+            {
+                if (!image.Pale(x, y))
+                {
+                    x++;
+                    continue;
+                }
+
+                var start = x;
+                while (x <= x1 && image.Pale(x, y)) x++;
+                var length = x - start;
+                if (length is < 32 or > 180) continue;
+                paleRuns++;
+                var icon = SquareLoose(image, start, y, length);
+                if (icon == null) continue;
+                icons++;
+                var hit = EstimateBox(image, icon.Value);
+                if (hit == null) continue;
+                boxed++;
+                var distance = DistToRect(cursorX, cursorY, hit.Value.Bounds);
+                if (distance >= bestDistance) continue;
+                best = hit;
+                bestDistance = distance;
+            }
+        }
+
+        return new ProbeResult(
+            best,
+            "pale-loose",
+            paleRuns,
+            icons,
+            boxed,
+            best == null ? "none" : $"dist={bestDistance}");
+    }
+
+    private static ProbeResult ScanNavyPanel(Image image, int x0, int x1, int y0, int y1, int cursorX, int cursorY)
+    {
+        // Coarse navy seed near the cursor — tip chrome sits beside inventory slots.
+        var seedX = -1;
+        var seedY = -1;
+        var bestSeed = long.MaxValue;
+        for (var y = y0; y <= y1; y += 3)
+        {
+            for (var x = x0; x <= x1; x += 3)
+            {
+                if (!image.Navy(x, y)) continue;
+                var d = DistPoint(cursorX, cursorY, x, y);
+                if (d >= bestSeed) continue;
+                bestSeed = d;
+                seedX = x;
+                seedY = y;
+            }
+        }
+
+        if (seedX < 0)
+        {
+            return new ProbeResult(null, "navy-chrome", 0, 0, 0, "no-navy-seed");
+        }
+
+        // Expand a navy AABB from the seed (axis scan, not full flood — cheap).
+        var left = seedX;
+        var right = seedX;
+        var top = seedY;
+        var bottom = seedY;
+        while (left > x0 && image.NavyColumn(left - 1, Math.Max(y0, seedY - 40), Math.Min(y1, seedY + 40)) > 0.35) left--;
+        while (right < x1 && image.NavyColumn(right + 1, Math.Max(y0, seedY - 40), Math.Min(y1, seedY + 40)) > 0.35) right++;
+        while (top > y0 && image.NavyRow(top - 1, left, right) > 0.35) top--;
+        while (bottom < y1 && image.NavyRow(bottom + 1, left, right) > 0.35) bottom++;
+
+        var panelW = right - left + 1;
+        var panelH = bottom - top + 1;
+        // Live 04a91df: ~100×71 navy blobs OCR as junk and settle wrong names.
+        // Real item tips are much larger (icon + title + stats).
+        if (panelW < 160 || panelH < 120)
+        {
+            return new ProbeResult(null, "navy-chrome", 0, 0, 0, $"panel-too-small {panelW}x{panelH}");
+        }
+
+        if (panelW < panelH * 0.45 || panelH < panelW * 0.35)
+        {
+            return new ProbeResult(null, "navy-chrome", 0, 0, 0, $"panel-aspect {panelW}x{panelH}");
+        }
+
+        // Pale icon required — never return a navy AABB alone (false inventory chrome).
+        var scanBottom = Math.Min(bottom, top + Math.Max(90, panelH / 2));
+        var inner = ScanPale(image, left, right, top, scanBottom, cursorX, cursorY, strict: false);
+        if (inner.Hit != null)
+        {
+            return inner with
+            {
+                Method = "navy-chrome",
+                Detail = $"panel={left},{top},{panelW}x{panelH};{inner.Detail}",
+            };
+        }
+
+        return new ProbeResult(null, "navy-chrome", inner.PaleRuns, inner.Icons, inner.Boxed, $"no-pale-in-panel {panelW}x{panelH}");
+    }
+
+    private static long DistToRect(int cx, int cy, PixelRect r)
+    {
+        var dx = cx < r.X ? r.X - cx : (cx > r.Right ? cx - r.Right : 0);
+        var dy = cy < r.Y ? r.Y - cy : (cy > r.Bottom ? cy - r.Bottom : 0);
+        return (long)dx * dx + (long)dy * dy;
+    }
+
+    private static long DistPoint(int cx, int cy, int x, int y)
+    {
+        var dx = (long)(x - cx);
+        var dy = (long)(y - cy);
+        return dx * dx + dy * dy;
     }
 
     /// <summary>
     /// A pale run that is the top row of the icon square: navy above it,
     /// pale sides and bottom, and navy just outside the sides.
     /// </summary>
-    private static PixelRect? Square(Image image, int x, int y, int length)
+    private static PixelRect? Square(Image image, int x, int y, int length, bool strict)
     {
         var scale = length / IconUnit;
         var reach = Math.Max(2, (int)Math.Round(2 * scale));
         if (x - reach < 0 || y - reach < 0 || x + length + reach >= image.Width) return null;
-        if (image.NavyRow(y - reach, x + reach, x + length - reach) < 0.7) return null;
+        var navyAbove = strict ? 0.7 : 0.45;
+        if (image.NavyRow(y - reach, x + reach, x + length - reach) < navyAbove) return null;
 
         var bottom = -1;
         var low = y + (int)(length * 0.85);
         var high = Math.Min(image.Height - reach - 1, y + (int)Math.Ceiling(length * 1.15));
+        var paleFloor = strict ? 0.75 : 0.55;
         for (var row = high; row >= low; row--)
         {
-            if (image.PaleRow(row, x + 1, x + length - 1) < 0.75) continue;
+            if (image.PaleRow(row, x + 1, x + length - 1) < paleFloor) continue;
             bottom = row;
             break;
         }
 
         if (bottom < 0) return null;
         var size = bottom - y + 1;
-        if (Math.Abs(size - length) > length * 0.12) return null;
-        if (image.PaleColumn(x + 1, y, bottom) < 0.75) return null;
-        if (image.PaleColumn(x + length - 2, y, bottom) < 0.75) return null;
-        if (image.NavyColumn(x - reach, y + reach, bottom - reach) < 0.6) return null;
-        if (image.NavyColumn(x + length - 1 + reach, y + reach, bottom - reach) < 0.5) return null;
-        if (image.NavyRow(bottom + reach, x + reach, x + length - reach) < 0.5) return null;
+        var sizeSlack = strict ? 0.12 : 0.22;
+        if (Math.Abs(size - length) > length * sizeSlack) return null;
+        if (image.PaleColumn(x + 1, y, bottom) < paleFloor) return null;
+        if (image.PaleColumn(x + length - 2, y, bottom) < paleFloor) return null;
+        var sideNavy = strict ? 0.6 : 0.35;
+        var sideNavyRight = strict ? 0.5 : 0.3;
+        var belowNavy = strict ? 0.5 : 0.3;
+        if (image.NavyColumn(x - reach, y + reach, bottom - reach) < sideNavy) return null;
+        if (image.NavyColumn(x + length - 1 + reach, y + reach, bottom - reach) < sideNavyRight) return null;
+        if (image.NavyRow(bottom + reach, x + reach, x + length - reach) < belowNavy) return null;
+        return new PixelRect(x, y, length, size);
+    }
+
+    /// <summary>Pale square geometry only — no navy surround (Crow inventory tips).</summary>
+    private static PixelRect? SquareLoose(Image image, int x, int y, int length)
+    {
+        if (x < 1 || y < 1 || x + length >= image.Width - 1) return null;
+        var bottom = -1;
+        var low = y + (int)(length * 0.7);
+        var high = Math.Min(image.Height - 2, y + (int)Math.Ceiling(length * 1.3));
+        for (var row = high; row >= low; row--)
+        {
+            if (image.PaleRow(row, x + 1, x + length - 1) < 0.4) continue;
+            bottom = row;
+            break;
+        }
+
+        if (bottom < 0) return null;
+        var size = bottom - y + 1;
+        if (Math.Abs(size - length) > length * 0.35) return null;
+        if (image.PaleColumn(x + 1, y, bottom) < 0.35) return null;
+        if (image.PaleColumn(x + length - 2, y, bottom) < 0.35) return null;
         return new PixelRect(x, y, length, size);
     }
 
@@ -101,7 +341,7 @@ public static class ItemTooltipFinder
     /// above the title and the strip left of the text. Over a navy background
     /// the edge cannot be seen, so the right edge falls back to the text.
     /// </summary>
-    private static Hit? Box(Image image, PixelRect icon)
+    private static Hit? Box(Image image, PixelRect icon, bool strict)
     {
         var scale = icon.Width / IconUnit;
         int U(double units) => Math.Max(1, (int)Math.Round(units * scale));
@@ -114,8 +354,9 @@ public static class ItemTooltipFinder
         var marginBottom = top + U(11);
         var marginLeft = left + U(5);
         var marginRight = left + U(13);
-        if (image.NavyBlock(marginLeft, marginRight, icon.Y, icon.Bottom - 1) < 0.75) return null;
-        if (image.NavyBlock(marginLeft, icon.Right - 1, marginTop, marginBottom) < 0.75) return null;
+        var navyFloor = strict ? 0.75 : 0.45;
+        if (image.NavyBlock(marginLeft, marginRight, icon.Y, icon.Bottom - 1) < navyFloor) return null;
+        if (image.NavyBlock(marginLeft, icon.Right - 1, marginTop, marginBottom) < navyFloor) return null;
 
         var rightCap = Math.Min(image.Width - 1, left + U(MaxWidth));
         var right = Edge(
@@ -137,6 +378,25 @@ public static class ItemTooltipFinder
             y => image.NavyRow(y, marginLeft, marginRight));
         if (bottom < 0) bottom = Math.Min(bottomCap, icon.Bottom + U(30));
 
+        var bounds = new PixelRect(left, top, right - left, bottom - top);
+        var titleX = left + U(10);
+        var titleY = top + U(12);
+        var title = new PixelRect(titleX, titleY, Math.Max(1, right - U(6) - titleX), Math.Max(1, icon.Y - U(3) - titleY));
+        return new Hit(bounds, title, icon);
+    }
+
+    private static Hit? EstimateBox(Image image, PixelRect icon)
+    {
+        var scale = icon.Width / IconUnit;
+        int U(double units) => Math.Max(1, (int)Math.Round(units * scale));
+        var left = icon.X - U(LeftFromIcon);
+        var top = icon.Y - U(TopFromIcon);
+        if (left < 0 || top < 0) return null;
+        var right = Math.Min(image.Width - 1, left + U(280));
+        // Tall Maple Shine / Crow tips need the body under the icon for rolled OCR.
+        var bottom = Math.Min(image.Height - 1, Math.Max(icon.Bottom + U(220), top + U(320)));
+        var text = image.InkRight(icon.Right, right, top + U(8), icon.Bottom - 1);
+        right = Math.Min(right, Math.Max(icon.Right + U(60), text + U(18)));
         var bounds = new PixelRect(left, top, right - left, bottom - top);
         var titleX = left + U(10);
         var titleY = top + U(12);
