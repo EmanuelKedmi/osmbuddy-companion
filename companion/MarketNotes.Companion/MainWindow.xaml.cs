@@ -1774,6 +1774,7 @@ public partial class MainWindow : Window
     private static bool IsServerFeedFault(string? message)
     {
         if (string.IsNullOrWhiteSpace(message)) return false;
+        if (message.Contains("need a database", StringComparison.OrdinalIgnoreCase)) return true;
         return message.Contains("ENOENT", StringComparison.OrdinalIgnoreCase)
             || message.Contains("/var/task/data", StringComparison.OrdinalIgnoreCase)
             || message.Contains(" returned 5", StringComparison.OrdinalIgnoreCase);
@@ -1782,6 +1783,13 @@ public partial class MainWindow : Window
     private static string FormatWebsiteFeedError(string? message)
     {
         var raw = (message ?? "").Trim();
+        if (raw.Contains("503", StringComparison.Ordinal)
+            || raw.Contains("need a database", StringComparison.OrdinalIgnoreCase)
+            || raw.Contains("Shared reports need a database", StringComparison.OrdinalIgnoreCase))
+        {
+            return " Website has no database (503). Companion uploads cannot save until the site is republished with Postgres. Retrying slowly.";
+        }
+
         if (IsServerFeedFault(raw))
         {
             return " Website hit a server storage error (mailbox). Stats were read here; the site must fix /var/task/data. Retrying slowly.";
